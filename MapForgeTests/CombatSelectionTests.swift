@@ -1,30 +1,34 @@
 import XCTest
 @testable import MapForge
 
-/// What the Stat Editor is pointed at when a fight ends.
+/// What is left selected when a fight ends (`CONTEXT.md`, **Selection**).
 ///
-/// A selection is a row in the Order. When the fight stops there is no Order to be a row of,
-/// so there is nothing left for the selection to mean — and an editor still offering the last
-/// Combatant's hit points under a heading that says the fight is over invites a DM to type
-/// into numbers they did not choose.
+/// One Pawn selected is one the Stat Editor is editing, and an editor still offering the last
+/// Combatant's hit points when the fight is over invites a DM to type into numbers they did
+/// not choose. Several are picked to be moved, and nothing about a fight ending changes that.
 final class CombatSelectionTests: XCTestCase {
+    private let rogue = UUID(), fighter = UUID(), lantern = UUID()
 
-    func testAnEndedEncounterLeavesNothingSelected() {
-        XCTAssertNil(CombatSelectionPolicy.afterEncounterEnds(),
-                     "there is no Order left to be a row of")
+    func testAnEndedEncounterLetsGoOfOnePawnAndItsLights() {
+        var selection = Selection()
+        selection.toggle(pawn: rogue)
+        selection.toggle(light: lantern)
+
+        XCTAssertTrue(CombatSelectionPolicy.afterEncounterEnds(selection).isEmpty)
     }
 
-    /// Clearing what is *pointed at* is not the same as clearing what it points *to*.
-    /// `CONTEXT.md`'s **Encounter**: stopping a fight neither heals anyone nor clears their
-    /// Conditions, and this must not be mistaken for doing either.
-    func testClearingTheSelectionTouchesNoStatBlock() {
-        var block = StatBlock()
-        block.currentHP = 12
-        block.conditions = [.prone]
+    func testAnEndedEncounterKeepsSeveralPawns() {
+        var selection = Selection()
+        selection.add(pawns: [rogue, fighter])
+        selection.toggle(light: lantern)
 
-        _ = CombatSelectionPolicy.afterEncounterEnds()
+        XCTAssertEqual(CombatSelectionPolicy.afterEncounterEnds(selection), selection)
+    }
 
-        XCTAssertEqual(block.currentHP, 12, "the state a party fought three Rounds to reach")
-        XCTAssertEqual(block.conditions, Set([.prone]), "a fight ending is not a rest")
+    func testAnEndedEncounterKeepsALightAlone() {
+        var selection = Selection()
+        selection.toggle(light: lantern)
+
+        XCTAssertEqual(CombatSelectionPolicy.afterEncounterEnds(selection), selection)
     }
 }

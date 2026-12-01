@@ -780,10 +780,11 @@ struct ControlView: View {
                     // gated on `claimsLeftClick`, out of caution that a tap here might swallow
                     // the Pawn drag underneath — but it is simultaneous, and a Pawn has been
                     // dragged under it every time Add or a Measurement was armed. The
-                    // Selection needs the idle click: ⇧ picks and a plain click on the bare
-                    // Map lets go. `ArmedTool.State.leftClick` says which click is whose —
-                    // and, from `press`, that a release ending a drag is none, rather than
-                    // trusting this tap to fail whenever the pointer has moved.
+                    // Selection needs the idle click: a plain click on a Pawn selects it
+                    // alone, ⇧ picks one more, and a plain click on the bare Map lets go.
+                    // `ArmedTool.State.leftClick` says which click is whose — and, from
+                    // `press`, that a release ending a drag is none, rather than trusting
+                    // this tap to fail whenever the pointer has moved.
                     .simultaneousGesture(
                         TapGesture().onEnded {
                             if mode == .normal, let map = appState.mapScale {
@@ -1135,6 +1136,7 @@ struct ControlView: View {
         case .armedTool: break
         case .toggle(.pawn(let id)): appState.toggleSelection(pawn: id); return
         case .toggle(.light(let id)): appState.toggleSelection(light: id); return
+        case .selectOnly(let id): appState.select(onlyPawn: id); return
         case .clearSelection: appState.clearSelection(); return
         case .nothing: return
         }
@@ -1714,13 +1716,14 @@ struct ControlView: View {
     /// One Pawn in the live panel: its light toggle, its label, and the switches for what
     /// the table sees of it.
     ///
-    /// Clicking the row anywhere outside its controls points the Stat Editor at the foot of
-    /// the tab at this Pawn (`AppState.statEditorPawn`) — the same pointer the Encounter
-    /// tab's rows set, so switching tabs keeps the same Pawn in the editor. The label is
+    /// Clicking the row anywhere outside its controls makes this Pawn the whole Selection, as
+    /// clicking its token on the Map does: the Stat Editor at the foot of the tab edits it and
+    /// the Map rings it. The Encounter tab's rows select the same way, so switching tabs keeps
+    /// the same Pawn in the editor. The label is
     /// text, not a field: a field filled the row's middle, which is where the click lands,
     /// and renaming is the Edit Pawn sheet's, which has a label field of its own.
     private func pawnLiveRow(_ pawn: Pawn) -> some View {
-        let isPointedAt = appState.statEditorPawn == pawn.id
+        let isSelected = appState.selection.onlyPawn == pawn.id
         return HStack(spacing: 6) {
             reorderHandle(pawn)
 
@@ -1753,7 +1756,7 @@ struct ControlView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("scene-pawn-row")
-                .accessibilityAddTraits(isPointedAt ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
 
             // Take it off the Player Display without deleting it. The eye is filled when
             // players can see it and slashed when they cannot, so the DM reads the state
@@ -1779,16 +1782,16 @@ struct ControlView: View {
         // The Health Bar is the DM's only view of what the table is shown (ADR-0036), so it
         // takes the row's whole width to be read as a fraction, under everything in it. No
         // numbers in the row: they are in the Stat Editor at the foot of the tab, for the
-        // one Pawn pointed at, and a column of them here would take the label's room. Read
+        // one Pawn selected, and a column of them here would take the label's room. Read
         // from the Encounter's blocks while a fight runs, as the Stat Editor does, so the
         // bar follows an edit made below it.
         .healthBarUnderRow(kind: pawn.kind,
                            stats: appState.liveStatBlock(for: pawn.id),
                            areHealthBarsOn: appState.areHealthBarsOn)
-        // The Encounter tab's mark for the row pointed at. Drawn a little outside the row,
+        // The Encounter tab's mark for the selected row. Drawn a little outside the row,
         // which has no padding of its own to draw it in — taking some would narrow the label.
         .overlay(RoundedRectangle(cornerRadius: 4)
-            .stroke(isPointedAt ? Color.accentColor : .clear)
+            .stroke(isSelected ? Color.accentColor : .clear)
             .padding(-3))
         .overlay(alignment: pawnLanding(onto: pawn) == .before ? .top : .bottom) {
             if pawnLanding(onto: pawn) != nil {
@@ -1802,7 +1805,7 @@ struct ControlView: View {
         .contentShape(Rectangle())
         // Under the row's controls, which take their own clicks first; the reorder grip's
         // drag is a drag, not a click, so it still reorders.
-        .onTapGesture { appState.statEditorPawn = pawn.id }
+        .onTapGesture { appState.select(onlyPawn: pawn.id) }
         .dropDestination(for: PawnDragPayload.self) { payloads, _ in
             guard let moving = payloads.first?.pawnID,
                   PawnOrder.landing(moving, onto: pawn.id, in: appState.fog.pawns) != nil
@@ -1831,7 +1834,7 @@ struct ControlView: View {
     /// The grip a Pawn's row is dragged by to reorder it within its group (`PawnOrder`).
     ///
     /// A grip of its own rather than the whole row: the row's buttons each take the mouse
-    /// first, a click on the rest of it points the Stat Editor, and a drag that began on a
+    /// first, a click on the rest of it selects the Pawn, and a drag that began on a
     /// toggle would be a guess. The list is the Map's order, so the tooltip says what the
     /// order also does: lower in the list is drawn on top.
     private func reorderHandle(_ pawn: Pawn) -> some View {
@@ -2162,7 +2165,7 @@ struct ControlView: View {
     /// Map's own furniture rather than anyone's token.
     ///
     /// The Stat Editor stands at the foot, below the rows, as it does in the Encounter tab:
-    /// the same view, pointed by the same pointer, so the two tabs cannot drift apart. It
+    /// the same view, editing by the same Selection, so the two tabs cannot drift apart. It
     /// edits through `editStatBlock` like the other, so during a fight an edit here is a
     /// Change in the Turn. While the Encounter is being corrected it stands down
     /// (`SceneTabCorrectionLock`) — the correcting bar that says so is in the other tab.
@@ -2170,37 +2173,39 @@ struct ControlView: View {
     private var scenePanel: some View {
         if !appState.fog.lights.isEmpty || !appState.fog.pawns.isEmpty || showsParty {
             VStack(spacing: 0) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 12) {
-                    // First, above the Lights: it is the palette a session starts from, and
-                    // a short drag to the Map is the whole point of it being here rather
-                    // than in a window of its own.
-                    partyGroup
-                        // Above its neighbours, so the Character editor's note results can
-                        // float over the Lights below rather than under them.
-                        .zIndex(1)
-                    if !appState.fog.lights.isEmpty {
-                        liveGroup(String(localized: "Lights"), count: appState.fog.lights.count) {
-                            ForEach(Array(appState.fog.lights.enumerated()), id: \.element.id) { index, light in
-                                lightLiveRow(light, number: index + 1)
+            SelectedRowScroller {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // First, above the Lights: it is the palette a session starts from, and
+                        // a short drag to the Map is the whole point of it being here rather
+                        // than in a window of its own.
+                        partyGroup
+                            // Above its neighbours, so the Character editor's note results can
+                            // float over the Lights below rather than under them.
+                            .zIndex(1)
+                        if !appState.fog.lights.isEmpty {
+                            liveGroup(String(localized: "Lights"), count: appState.fog.lights.count) {
+                                ForEach(Array(appState.fog.lights.enumerated()), id: \.element.id) { index, light in
+                                    lightLiveRow(light, number: index + 1)
+                                }
+                            }
+                        }
+                        // One group per kind, driven by the enum rather than by a filter per
+                        // group. Two hand-written filters only partition the array as long as
+                        // nobody adds a third kind — which is exactly what happened — and a
+                        // Pawn missing from this panel is one the DM cannot hide or edit
+                        // mid-fight.
+                        ForEach(PawnKind.allCases, id: \.self) { kind in
+                            let group = appState.fog.pawns.filter { $0.kind == kind }
+                            if !group.isEmpty {
+                                liveGroup(kind.pluralTitle, count: group.count) {
+                                    rowsWithDividers(group) { pawnLiveRow($0).selectedRow(of: $0.id) }
+                                }
                             }
                         }
                     }
-                    // One group per kind, driven by the enum rather than by a filter per
-                    // group. Two hand-written filters only partition the array as long as
-                    // nobody adds a third kind — which is exactly what happened — and a
-                    // Pawn missing from this panel is one the DM cannot hide or edit
-                    // mid-fight.
-                    ForEach(PawnKind.allCases, id: \.self) { kind in
-                        let group = appState.fog.pawns.filter { $0.kind == kind }
-                        if !group.isEmpty {
-                            liveGroup(kind.pluralTitle, count: group.count) {
-                                rowsWithDividers(group) { pawnLiveRow($0) }
-                            }
-                        }
-                    }
+                    .padding(10)
                 }
-                .padding(10)
             }
             StatEditor(combatant: appState.statEditorSubject,
                        correctingLine: SceneTabCorrectionLock.line(for: appState.encounter))
@@ -2224,8 +2229,7 @@ struct ControlView: View {
     /// reads the Encounter and nothing else this window holds, which is the seam issue
     /// 04's Scene extraction turned out not to have.
     private var combatPanel: some View {
-        CombatPanel(selection: $appState.statEditorPawn,
-                    onRoll: { pawn, kind in rolling = RollTarget(pawn: pawn, kind: kind) })
+        CombatPanel(onRoll: { pawn, kind in rolling = RollTarget(pawn: pawn, kind: kind) })
     }
 
     // MARK: The Party

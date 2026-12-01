@@ -75,14 +75,34 @@ final class SelectionRoutingTests: XCTestCase {
                        .clearSelection)
     }
 
-    /// A plain click on a token is the start of its drag, or nothing; it neither picks it
-    /// nor drops the rest.
-    func testAPlainClickOnATokenWithNothingArmedDoesNothing() {
-        XCTAssertEqual(ArmedTool.State().leftClick(isShiftDown: false,
-                                           on: .pawn(rogue.id)),
+    /// A plain click on a Pawn makes it the whole Selection, so the tabs show it — whether or
+    /// not it was one of several already picked (the `map-pawn-selection` spec).
+    func testAPlainClickOnAPawnWithNothingArmedSelectsOnlyIt() {
+        XCTAssertEqual(ArmedTool.State().leftClick(isShiftDown: false, on: .pawn(rogue.id)),
+                       .selectOnly(rogue.id))
+    }
+
+    /// A Light has no Stat Block for a plain click to show, and a Light Marker's click is the
+    /// start of its drag or nothing: it neither picks the marker nor drops the rest.
+    func testAPlainClickOnALightMarkerWithNothingArmedDoesNothing() {
+        XCTAssertEqual(ArmedTool.State().leftClick(isShiftDown: false, on: .light(lantern.id)),
                        .nothing)
-        XCTAssertEqual(ArmedTool.State().leftClick(isShiftDown: false,
-                                           on: .light(lantern.id)),
+    }
+
+    /// Whatever is armed, a plain click on a Pawn is still its — the DM measuring from the
+    /// rogue has not asked to edit them.
+    func testAPlainClickOnAPawnWithSomethingArmedGoesToTheArmedTool() {
+        for armed in [ArmedTool.State(hasArmedAdd: true), ArmedTool.State(hasArmedShape: true),
+                      ArmedTool.State(hasMeasurement: true),
+                      ArmedTool.State(isViewportArmed: true)] {
+            XCTAssertEqual(armed.leftClick(isShiftDown: false, on: .pawn(rogue.id)), .armedTool)
+        }
+    }
+
+    /// A drag selects nothing: nudging a goblin leaves the party picked.
+    func testAPlainDragOfAPawnSelectsNothing() {
+        XCTAssertEqual(ArmedTool.State().leftClick(isShiftDown: false, on: .pawn(rogue.id),
+                                                   endsDrag: true),
                        .nothing)
     }
 

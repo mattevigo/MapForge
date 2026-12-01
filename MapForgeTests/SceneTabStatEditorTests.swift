@@ -70,20 +70,34 @@ final class SceneTabStatEditorTests: XCTestCase {
         XCTAssertFalse(texts.contains("Goblin B"), "a name field is still in the row: \(texts)")
     }
 
-    func testWithNothingPointedAtTheSceneTabShowsNoEditor() {
+    func testWithNothingSelectedTheSceneTabShowsNoEditor() {
         let texts = fields(in: makeAppState()).map(\.text)
 
-        XCTAssertFalse(texts.contains("31"), "an editor with nobody pointed at: \(texts)")
+        XCTAssertFalse(texts.contains("31"), "an editor with nobody selected: \(texts)")
     }
 
-    func testTheSceneTabsEditorShowsThePawnPointedAt() {
+    func testTheSceneTabsEditorShowsTheOnePawnSelected() {
         let state = makeAppState()
-        state.statEditorPawn = goblin.id
+        state.select(onlyPawn: goblin.id)
 
         let found = fields(in: state)
 
         XCTAssertTrue(found.contains { $0.text == "31" && $0.isEnabled }, "fields: \(found)")
         XCTAssertTrue(found.contains { $0.text == "47" && $0.isEnabled }, "fields: \(found)")
+    }
+
+    /// Several are picked to be moved, and the editor edits one Pawn.
+    func testWithSeveralSelectedTheSceneTabShowsNoEditor() {
+        let state = makeAppState()
+        let ogre = Pawn(at: MapPoint(x: 300, y: 100), label: "Ogre", colorHex: "#C81E1E",
+                        brightSquares: 0, kind: .creature)
+        state.fog.pawns.append(ogre)
+        state.toggleSelection(pawn: goblin.id)
+        state.toggleSelection(pawn: ogre.id)
+
+        let texts = fields(in: state).map(\.text)
+
+        XCTAssertFalse(texts.contains("31"), "an editor with several selected: \(texts)")
     }
 
     /// ADR-0010: an edit in the wrong mode is silent and wrong, and the Scene tab has no
@@ -95,7 +109,7 @@ final class SceneTabStatEditorTests: XCTestCase {
         state.endTurn()
         state.stepBackForCorrection()
         XCTAssertNotNil(state.encounter?.correctionTarget, "precondition: correcting")
-        state.statEditorPawn = goblin.id
+        state.select(onlyPawn: goblin.id)
 
         let hitPoints = fields(in: state).filter { $0.text == "31" }
 

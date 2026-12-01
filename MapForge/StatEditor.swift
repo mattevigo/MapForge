@@ -8,8 +8,8 @@ import SwiftUI
 struct StatEditor: View {
     @EnvironmentObject private var appState: AppState
 
-    /// The row the editor is pointed at. Independent of whose Turn it is: a DM edits the
-    /// monster the party just hit, not the one acting.
+    /// The Pawn being edited: `AppState.statEditorSubject`. A Pawn selected wins over whose
+    /// Turn it is: a DM edits the monster the party just hit, not the one acting.
     let combatant: Pawn.ID?
 
     /// A line naming the Turn being corrected, for an editor that must not edit while it is:

@@ -54,7 +54,8 @@ final class CombatPanelIdleLayoutTests: XCTestCase {
     }
 
     private func panel(_ state: AppState, selecting id: Pawn.ID?) -> some View {
-        CombatPanel(selection: .constant(id)).environmentObject(state)
+        if let id { state.select(onlyPawn: id) } else { state.clearSelection() }
+        return CombatPanel().environmentObject(state)
     }
 
     /// The height the panel asks for in a tab of `tab`'s size.

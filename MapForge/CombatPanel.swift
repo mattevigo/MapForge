@@ -1,27 +1,33 @@
 import SwiftUI
 
-/// What the Stat Editor is pointed at, as a fight starts and stops. Applied by
-/// `AppState.encounter` as it becomes nil, to the pointer both tabs share.
+/// What the Selection is to the Stat Editor and to a fight: whom the editor edits, and what
+/// stays selected when the fight stops. Applied by `AppState`.
 enum CombatSelectionPolicy {
-    /// The selection that survives an Encounter ending.
+    /// The Selection that survives an Encounter ending.
     ///
-    /// None of it. A selection made during a fight is a row in the Order, and when the fight
-    /// stops there is no Order to be a row of. Left alone, the editor went on offering the
-    /// last Combatant's hit points under a heading that said the fight was over, and a DM
-    /// who typed into it was editing a Pawn they had not chosen *here*. The idle roster's
-    /// rows are selectable in their own right, and show it — so the DM who wants that Pawn
-    /// again clicks it, and the one who does not is not left editing it by accident.
+    /// None of it when it holds exactly one Pawn. That Pawn is the one the Stat Editor is
+    /// editing: left alone, the editor went on offering the last Combatant's hit points under
+    /// a heading that said the fight was over, and a DM who typed into it was editing a Pawn
+    /// they had not chosen *here*. The DM who wants that Pawn again clicks it, and the one
+    /// who does not is not left editing it by accident.
+    ///
+    /// Several Pawns stay: they are picked to be moved, the editor shows none of them, and
+    /// the party is still ready to walk out.
     ///
     /// Stopping a fight neither heals anyone nor clears their Conditions (`CONTEXT.md`,
-    /// **Encounter**); this clears what is *pointed at*, not anything pointed to.
-    static func afterEncounterEnds() -> Pawn.ID? { nil }
+    /// **Encounter**); this lets go of a Pawn and touches nothing of it.
+    static func afterEncounterEnds(_ selection: Selection) -> Selection {
+        selection.onlyPawn == nil ? selection : Selection()
+    }
 
-    /// Whom the editor edits: the Pawn pointed at, or — during a fight, with nothing pointed
-    /// at — whoever's Turn it is. Outside a fight there is no Turn to fall back on, so
-    /// pointing at nothing edits nothing. One rule for the Scene tab's editor and the
-    /// Encounter tab's, so the two cannot disagree about whom they show.
-    static func subject(pointedAt pointer: Pawn.ID?, during encounter: Encounter?) -> Pawn.ID? {
-        pointer ?? encounter?.activeCombatantID
+    /// Whom the editor edits: the Pawn selected, when exactly one is — or, during a fight with
+    /// no Pawn selected, whoever's Turn it is. Outside a fight there is no Turn to fall back
+    /// on, so selecting nobody edits nobody; and several edit nobody in a fight too, because
+    /// the active Combatant shown then would look like the one selected. One rule for the
+    /// Scene tab's editor and the Encounter tab's, so the two cannot disagree about whom
+    /// they show.
+    static func subject(of selection: Selection, during encounter: Encounter?) -> Pawn.ID? {
+        selection.pawnIDs.isEmpty ? encounter?.activeCombatantID : selection.onlyPawn
     }
 }
 
@@ -31,13 +37,6 @@ enum CombatSelectionPolicy {
 /// what this draws is what the file says, with no third copy in between.
 struct CombatPanel: View {
     @EnvironmentObject private var appState: AppState
-
-    /// Which row the Stat Editor is pointed at. Independent of whose Turn it is: a DM
-    /// edits the monster the party just hit, not the one acting.
-    ///
-    /// `AppState.statEditorPawn`, handed in: the Scene tab points the same editor at the
-    /// same Pawn, and the pointer is cleared there when a fight ends.
-    @Binding var selection: Pawn.ID?
 
     /// Asks for the Roll sheet. A callback rather than a sheet of this panel's own: the
     /// sheet is the same one the live row opens, and two presentations of one sheet is two
@@ -60,8 +59,7 @@ struct CombatPanel: View {
             // and the box they type a note into, always in the same place, so the hand goes
             // to them without looking. Edits reflect into the rows above because both read
             // the same folded state.
-            StatEditor(combatant: CombatSelectionPolicy.subject(pointedAt: selection,
-                                                                during: appState.encounter))
+            StatEditor(combatant: appState.statEditorSubject)
                 .padding(8)
         }
         // The whole height of the tab, fight or no fight, so the panel's ground does not end
@@ -70,9 +68,9 @@ struct CombatPanel: View {
         .background(Color(nsColor: .textBackgroundColor),
                     in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
-        // No watch for the fight ending here: the selection is cleared by `AppState` as
+        // No watch for the fight ending here: `AppState` lets the selected Pawn go as
         // `encounter` becomes nil. Watched from this panel, a fight ended while the Scene
-        // tab was showing — this panel off screen — left the pointer behind.
+        // tab was showing — this panel off screen — would leave the Pawn selected.
     }
 
     // MARK: The header
@@ -221,17 +219,19 @@ struct CombatPanel: View {
     // MARK: The Order
 
     private func order(_ encounter: Encounter) -> some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 2) {
-                // A hairline between rows: each Health Bar runs its row's width, and without
-                // one a column of bars reads as stripes rather than one bar per Combatant.
-                ForEach(encounter.order, id: \.self) { id in
-                    if id != encounter.order.first { Divider() }
-                    row(encounter, id: id)
+        SelectedRowScroller {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 2) {
+                    // A hairline between rows: each Health Bar runs its row's width, and without
+                    // one a column of bars reads as stripes rather than one bar per Combatant.
+                    ForEach(encounter.order, id: \.self) { id in
+                        if id != encounter.order.first { Divider() }
+                        row(encounter, id: id).selectedRow(of: id)
+                    }
+                    bench(encounter)
                 }
-                bench(encounter)
+                .padding(6)
             }
-            .padding(6)
         }
     }
 
@@ -255,7 +255,7 @@ struct CombatPanel: View {
                 .padding(.horizontal, 6)
             ForEach(benched, id: \.self) { id in
                 if id != benched.first { Divider() }
-                benchRow(encounter, id: id)
+                benchRow(encounter, id: id).selectedRow(of: id)
             }
         }
     }
@@ -307,9 +307,9 @@ struct CombatPanel: View {
         .padding(.vertical, 4)
         .foregroundStyle(.secondary)
         .contentShape(Rectangle())
-        .onTapGesture { selection = id }
+        .onTapGesture { appState.select(onlyPawn: id) }
         .overlay(RoundedRectangle(cornerRadius: 4)
-            .stroke(selection == id ? Color.accentColor : .clear))
+            .stroke(appState.selection.onlyPawn == id ? Color.accentColor : .clear))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("benched-row")
         .accessibilityLabel(Text(encounter.name(of: id) ?? "?"))
@@ -407,9 +407,9 @@ struct CombatPanel: View {
         .background(isActive ? Color.accentColor.opacity(0.30) : .clear,
                     in: RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4)
-            .stroke(selection == id ? Color.accentColor : .clear))
+            .stroke(appState.selection.onlyPawn == id ? Color.accentColor : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { selection = id }
+        .onTapGesture { appState.select(onlyPawn: id) }
         // Combined into one element, so the row is a row. Without this the identifier
         // propagates to every `Text` and `Image` inside it and a test counting rows counts
         // a dozen per Combatant.
@@ -419,7 +419,7 @@ struct CombatPanel: View {
     }
 
     /// One Pawn of the roster, before the fight — selectable, so the Stat Editor
-    /// below can be pointed at it.
+    /// below edits it.
     ///
     /// Prep is when a Stat Block most needs an editor and for a long time had none: the
     /// initiative bonus is what Play is about to roll with, and hit points typed after the
@@ -444,9 +444,9 @@ struct CombatPanel: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .overlay(RoundedRectangle(cornerRadius: 4)
-            .stroke(selection == pawn.id ? Color.accentColor : .clear))
+            .stroke(appState.selection.onlyPawn == pawn.id ? Color.accentColor : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { selection = selection == pawn.id ? nil : pawn.id }
+        .onTapGesture { appState.selectOrLetGo(ofOnlyPawn: pawn.id) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("roster-row")
         .accessibilityLabel(Text(pawn.label))
@@ -563,19 +563,21 @@ struct CombatPanel: View {
                 // clipped off the top, the editor off the bottom. Capped at the rows' own
                 // height, so a short roster is not drawn as a tab of empty rows; the space
                 // left over goes between it and the editor at the foot of the tab.
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(rostered) { pawn in
-                            if pawn.id != rostered.first?.id { Divider() }
-                            rosterRow(pawn)
+                SelectedRowScroller {
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(rostered) { pawn in
+                                if pawn.id != rostered.first?.id { Divider() }
+                                rosterRow(pawn).selectedRow(of: pawn.id)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            rosterHeight = $0
                         }
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                        rosterHeight = $0
-                    }
+                    .frame(maxHeight: rosterHeight)
+                    .accessibilityIdentifier("roster-preview")
                 }
-                .frame(maxHeight: rosterHeight)
-                .accessibilityIdentifier("roster-preview")
             }
         }
         .frame(maxWidth: .infinity)

@@ -120,20 +120,11 @@ final class AppState: ObservableObject {
             // Every way a fight ends — Stop, closing the Map, switching Workspace — arrives
             // here as `encounter` becoming nil, whichever tab of the live panel is showing.
             if encounter == nil, oldValue != nil {
-                statEditorPawn = CombatSelectionPolicy.afterEncounterEnds()
+                let kept = CombatSelectionPolicy.afterEncounterEnds(selection)
+                if kept != selection { selection = kept }
             }
         }
     }
-
-    /// The Pawn the Stat Editor is pointed at: one pointer for the Scene tab and the
-    /// Encounter tab both, so switching tabs keeps the same Pawn in the editor.
-    ///
-    /// Here rather than in the Control Window's state because a fight ending clears it
-    /// (`CombatSelectionPolicy`), and the tab that watched for that was only on screen
-    /// while it was the tab showing — a fight stopped by closing the Map from the Scene tab
-    /// left the Encounter tab's editor pointing at the last Combatant. Unrelated to the
-    /// Map's `selection`, which is for moving. Never saved. See `statEditorSubject`.
-    @Published var statEditorPawn: Pawn.ID?
 
     /// Every Pawn's combat numbers on this Map, as they stand between fights.
     @Published var statsDocument = StatsDocument()
@@ -611,7 +602,8 @@ final class AppState: ObservableObject {
         return id
     }
 
-    /// The Pawns and Lights the DM has picked in the Live View — see `Selection`.
+    /// The Pawns and Lights the DM has picked — see `Selection`. Moved by one drag, and what
+    /// the live panel's tabs show when it holds exactly one Pawn: see `statEditorSubject`.
     ///
     /// Live state beside Solo Sight and the Measurement, and on their terms: never persisted,
     /// never part of `FogEdits`, and a reference into `fog` that `fog` itself invalidates.
@@ -630,6 +622,22 @@ final class AppState: ObservableObject {
     func toggleSelection(light id: Light.ID) {
         guard fog.lights.contains(where: { $0.id == id }) else { return }
         selection.toggle(light: id)
+    }
+
+    /// Make a Pawn the whole Selection: a plain click on it with nothing armed, or a click on
+    /// its row in either tab. A Pawn not on this Map is refused, as `toggleSelection` refuses
+    /// one, and published only on a change, as `selectPawns(inside:mode:)` is.
+    func select(onlyPawn id: Pawn.ID) {
+        guard pawnOnMap(id) != nil else { return }
+        var next = selection
+        next.replace(withPawns: [id])
+        if next != selection { selection = next }
+    }
+
+    /// A click on a row of the roster before a fight, which lets go of the Pawn when it is
+    /// the one selected and selects it otherwise.
+    func selectOrLetGo(ofOnlyPawn id: Pawn.ID) {
+        if selection.onlyPawn == id { clearSelection() } else { select(onlyPawn: id) }
     }
 
     /// End the Selection: Esc with nothing armed, or a plain click on the bare Map.
@@ -1776,8 +1784,10 @@ final class AppState: ObservableObject {
         // with a different transform — a Measurement left on it would be drawn wrong.
         measurement = nil
         pinnedMeasurements = []
-        // Nothing can be picked in the Wall Editor, so nothing stays picked into it: rings on
-        // tokens the DM cannot move there would promise a drag the mode does not have.
+        // Nothing on the Map can be picked in the Wall Editor, so nothing stays picked into
+        // it: rings on tokens the DM cannot move there would promise a drag the mode does not
+        // have. A row of the tabs clicked while it is open selects its Pawn, for the Stat
+        // Editor, with no ring until the Live View is back.
         selection = Selection()
     }
 
