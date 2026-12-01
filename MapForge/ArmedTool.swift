@@ -57,11 +57,12 @@ enum ArmedTool {
         /// `PawnLayer.token(under:)` — the area each token's drag answers to, and the Pawn
         /// before the Light Marker it stands on, because the Pawn is drawn above it.
         ///
-        /// Picking is ⇧'s alone, and only while nothing is armed. A plain click on a token is
-        /// the start of its drag or nothing at all, so it neither picks the token nor drops
-        /// the rest; a ⇧-click that misses every token is the DM reaching for one more and
-        /// missing, which is no reason to let the others go either. Only a plain click on the
-        /// bare Map ends the Selection.
+        /// Picking happens only while nothing is armed. A plain click on a Pawn makes it the
+        /// whole Selection, so the tabs show it; ⇧ picks it beside the others instead. A plain
+        /// click on a Light Marker is the start of its drag or nothing at all, since a Light
+        /// has nothing for the tabs to show: it neither picks the marker nor drops the rest. A
+        /// ⇧-click that misses every token is the DM reaching for one more and missing, which
+        /// is no reason to let the others go either; a plain click on the bare Map is.
         ///
         /// And none of this is a click at all when the release ends a drag (`endsDrag`, from
         /// `LiveViewPress`) — a rectangle, a Selection carried, any drag. The Map's tap is
@@ -75,6 +76,7 @@ enum ArmedTool {
             if isArmed { return .armedTool }
             switch (isShiftDown, target) {
             case (true, let target?): return .toggle(target)
+            case (false, .pawn(let id)?): return .selectOnly(id)
             case (false, nil): return .clearSelection
             default: return .nothing
             }
@@ -110,6 +112,8 @@ enum ArmedTool {
         case armedTool
         /// ⇧-click on a Pawn or a Light Marker: in if it was out, out if it was in.
         case toggle(LiveHitTest)
+        /// A plain click on a Pawn: it becomes the whole Selection.
+        case selectOnly(Pawn.ID)
         /// A plain click on the bare Map: the Selection ends.
         case clearSelection
         case nothing

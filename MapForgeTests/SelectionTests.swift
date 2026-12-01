@@ -1,7 +1,7 @@
 import XCTest
 @testable import MapForge
 
-/// The **Selection**: the Pawns and Lights the DM has picked in the Live View
+/// The **Selection**: the Pawns and Lights the DM has picked
 /// (`CONTEXT.md`, **Selection**).
 ///
 /// Held on `AppState`, in memory only. These tests hold what it is and how long it lasts;
@@ -48,6 +48,65 @@ final class SelectionTests: XCTestCase {
 
         appState.toggleSelection(light: lantern.id)
         XCTAssertFalse(appState.selection.contains(light: lantern.id))
+        XCTAssertTrue(appState.selection.isEmpty)
+    }
+
+    /// A plain click on a Pawn, on the Map or on its row: it becomes the whole Selection.
+    func testSelectingOnePawnReplacesEveryOtherPawnAndLight() throws {
+        let appState = try loadedAppState()
+        let rogue = pawn("Rogue"), fighter = pawn("Fighter")
+        let lantern = Light(at: MapPoint(x: 20, y: 20), brightSquares: 4, name: "lantern")
+        appState.fog.pawns = [rogue, fighter]
+        appState.fog.lights = [lantern]
+        appState.toggleSelection(pawn: rogue.id)
+        appState.toggleSelection(pawn: fighter.id)
+        appState.toggleSelection(light: lantern.id)
+
+        appState.select(onlyPawn: rogue.id)
+
+        XCTAssertEqual(appState.selection.pawnIDs, [rogue.id])
+        XCTAssertEqual(appState.selection.lightIDs, [])
+    }
+
+    func testAPawnNotOnTheMapIsRefusedAndTheSelectionKept() throws {
+        let appState = try loadedAppState()
+        let rogue = pawn("Rogue")
+        appState.fog.pawns = [rogue]
+        appState.select(onlyPawn: rogue.id)
+
+        appState.select(onlyPawn: UUID())
+
+        XCTAssertEqual(appState.selection.pawnIDs, [rogue.id])
+    }
+
+    /// Lights are not counted: the rogue with their lantern is still the rogue.
+    func testTheOnlyPawnIsTheOneAmongAnyLights() {
+        let rogue = UUID(), fighter = UUID(), lantern = UUID()
+        var selection = Selection()
+        XCTAssertNil(selection.onlyPawn)
+        selection.toggle(light: lantern)
+        XCTAssertNil(selection.onlyPawn, "a Light is not a Pawn")
+        selection.toggle(pawn: rogue)
+        XCTAssertEqual(selection.onlyPawn, rogue)
+        selection.toggle(pawn: fighter)
+        XCTAssertNil(selection.onlyPawn, "two are not one")
+        selection.toggle(pawn: rogue)
+        XCTAssertEqual(selection.onlyPawn, fighter)
+    }
+
+    /// The roster before a fight: clicking the Pawn that is selected lets go of it, clicking
+    /// any other selects it — one of several picked included.
+    func testARosterClickLetsGoOfTheOneSelectedPawnAndSelectsAnyOther() throws {
+        let appState = try loadedAppState()
+        let rogue = pawn("Rogue"), fighter = pawn("Fighter")
+        appState.fog.pawns = [rogue, fighter]
+        appState.toggleSelection(pawn: rogue.id)
+        appState.toggleSelection(pawn: fighter.id)
+
+        appState.selectOrLetGo(ofOnlyPawn: rogue.id)
+        XCTAssertEqual(appState.selection.pawnIDs, [rogue.id])
+
+        appState.selectOrLetGo(ofOnlyPawn: rogue.id)
         XCTAssertTrue(appState.selection.isEmpty)
     }
 
@@ -99,7 +158,7 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(appState.selection.isEmpty)
     }
 
-    /// Nothing can be picked in the Wall Editor (`CONTEXT.md`, **Wall Editor**), so a
+    /// Nothing on the Map can be picked in the Wall Editor (`CONTEXT.md`, **Wall Editor**), so a
     /// Selection carried into it would be rings on tokens the DM cannot act on.
     func testEnteringTheWallEditorEndsTheSelection() throws {
         let appState = try loadedAppState()

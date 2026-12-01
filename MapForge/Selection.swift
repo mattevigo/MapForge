@@ -1,7 +1,8 @@
 import Foundation
 
-/// The **Selection**: the Pawns and Lights the DM has picked in the Live View, so that one
-/// drag moves them all (`CONTEXT.md`, **Selection**).
+/// The **Selection**: the Pawns and Lights the DM has picked, so that one drag moves them
+/// all — and, when exactly one Pawn is among them, the Pawn the tabs of the live panel show
+/// and the Stat Editor edits (`CONTEXT.md`, **Selection**).
 ///
 /// A value of IDs and nothing else — never a copy of a Pawn or a Light. The document is the
 /// truth about where each one stands, and a Selection that held positions would be a second
@@ -21,6 +22,11 @@ struct Selection: Equatable {
 
     func contains(pawn id: Pawn.ID) -> Bool { pawnIDs.contains(id) }
     func contains(light id: Light.ID) -> Bool { lightIDs.contains(id) }
+
+    /// The Pawn the tabs show: the one selected, when exactly one is. Lights are not counted —
+    /// the rogue picked with their lantern is still the rogue — and several Pawns are not one,
+    /// because the Stat Editor edits one.
+    var onlyPawn: Pawn.ID? { pawnIDs.count == 1 ? pawnIDs.first : nil }
 
     /// Whether the token — a Pawn or a Light Marker — is a member.
     func contains(_ token: LiveHitTest) -> Bool {
