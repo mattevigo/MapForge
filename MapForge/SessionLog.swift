@@ -406,19 +406,8 @@ final class SessionLogWriter {
     }
 
     /// Rewrites the Log as `edit` leaves its lines (`JSONLines.rewrite`).
-    ///
-    /// The file is replaced, not written into, so the open handle would go on appending to
-    /// the old one — a file nobody can see. It is closed first and reopened on whatever is
-    /// there afterwards, the edit refused or not.
     func rewrite(_ edit: (inout [Data]) throws -> Void) throws {
-        try handle.close()
-        defer {
-            if let reopened = try? FileHandle(forWritingTo: url) {
-                _ = try? reopened.seekToEnd()
-                handle = reopened
-            }
-        }
-        try JSONLines.rewrite(url, edit)
+        try JSONLines.rewrite(url, reopening: &handle, edit)
     }
 
     func close() throws {
@@ -444,15 +433,10 @@ struct SessionLogReader {
     }
 
     /// Every line this version can decode, with its place among the file's lines
-    /// (`JSONLines`) — the address the DM's edits are made at (ADR-0038). The places of lines
-    /// that could not be decoded are skipped, not renumbered.
+    /// (`JSONLines.decoded`) — the address the DM's edits are made at (ADR-0038).
     func readAddressed(at url: URL) throws -> [(index: Int, line: SessionLine)] {
-        let decoder = SessionLogFile.decoder()
-        return try JSONLines.lines(at: url, fileManager: fileManager)
-            .enumerated()
-            .compactMap { index, data in
-                (try? decoder.decode(SessionLine.self, from: data)).map { (index, $0) }
-            }
+        try JSONLines.decoded(SessionLine.self, at: url, decoder: SessionLogFile.decoder(),
+                              fileManager: fileManager)
     }
 
     /// Every Session run out of a Workspace, oldest first. The filenames sort as text

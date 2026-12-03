@@ -154,8 +154,8 @@ final class LogEditingTests: XCTestCase {
     /// Removing leaves no trace (ADR-0038), so it is asked every time — the precedent "End
     /// the session?" set: a DM who knows the button always asks never wonders.
     func testRemovingAsksFirstAndSaysItIsForGood() {
-        XCTAssertEqual(RemoveLinePrompt.title, "Remove from the log?")
-        XCTAssertEqual(RemoveLinePrompt.message, "It will be gone from the log for good.")
+        XCTAssertEqual(RemoveLinePrompt.title, "Remove from the Log?")
+        XCTAssertEqual(RemoveLinePrompt.message, "It will be gone from the Log for good.")
     }
 
     /// An empty Comment is not a Comment; removing it is the other button.
@@ -261,8 +261,8 @@ final class LogEditingTests: XCTestCase {
         return state
     }
 
-    private func entries(_ state: AppState) throws -> [LogEntry] {
-        LogViewModel().entries(sessionLogAt: try XCTUnwrap(state.sessionLogURL),
+    private func addressedRows(_ state: AppState) throws -> [AddressedLogRow] {
+        LogViewModel().addressedRows(sessionLogAt: try XCTUnwrap(state.sessionLogURL),
                                workspace: workspace,
                                liveEncounterLines: state.encounter?.lines ?? [],
                                livePendingChanges: state.encounter?.pendingChanges ?? [])
@@ -271,7 +271,7 @@ final class LogEditingTests: XCTestCase {
     /// Where the Log View puts the row drawing `change`, if it draws one.
     private func address(of change: Change, in state: AppState,
                          name: String = "Goblin") throws -> LogEditTarget? {
-        try entries(state).first {
+        try addressedRows(state).first {
             $0.row == .change(change, combatantName: name)
                 || $0.row == .correctionChange(change, combatantName: name)
         }?.target
@@ -459,5 +459,49 @@ final class LogEditingTests: XCTestCase {
         XCTAssertEqual(goblinHP(state), 3)
         XCTAssertEqual(state.encounter?.pendingChanges,
                        [.hpChanged(combatantID: goblin.id, from: 12, to: 3)])
+    }
+
+    // MARK: Refusals (review)
+
+    /// The boundary rule is the Log's, not only the menu's: a stale address must not take an
+    /// evening's opening line with it.
+    func testTheEveningsBoundariesCannotBeRemovedEvenByAStaleAddress() throws {
+        let state = makeAppState()
+        state.startSession()
+        state.addComment("Kept")
+        let url = try XCTUnwrap(state.sessionLogURL)
+        let before = try rawLines(url)
+
+        state.editLog(.sessionLine(index: 0), .remove)
+
+        XCTAssertEqual(try rawLines(url), before)
+    }
+
+    /// The fight follows the file, never runs ahead of it: if the rewrite fails, the
+    /// Encounter is left as it was.
+    func testAFailedRewriteLeavesTheFightAsItWas() throws {
+        let state = try fightWithTheGoblin()
+        let (_, second) = twoHits(state)
+        let target = try target(of: second, in: state)
+        let url = try combatLogURL(state)
+        let folder = url.deletingLastPathComponent()
+        let before = try rawLines(url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                                       ofItemAtPath: folder.path) }
+
+        state.editLog(target, .number(9))
+
+        XCTAssertEqual(try rawLines(url), before, "precondition: the rewrite failed")
+        XCTAssertEqual(goblinHP(state), 5, "the fight did not take an edit the file never got")
+    }
+
+    /// Exhaustion is a level from 0 to 6; a number outside it is not one Save can write.
+    func testAnExhaustionOutsideItsLevelsIsNotSaved() {
+        let row = LogRow.change(.exhaustionChanged(combatantID: UUID(), from: 0, to: 1),
+                                combatantName: "Grog")
+        XCTAssertTrue(LineEditPolicy.canSave(.number(6), for: row))
+        XCTAssertFalse(LineEditPolicy.canSave(.number(7), for: row))
+        XCTAssertFalse(LineEditPolicy.canSave(.text(" "), for: .comment(text: "x", at: Date())))
     }
 }

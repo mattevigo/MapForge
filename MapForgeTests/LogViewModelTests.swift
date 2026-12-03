@@ -439,14 +439,14 @@ final class LogViewModelTests: XCTestCase {
         try handle.write(contentsOf: Data("not json\n".utf8) + after + Data([0x0A]))
         try handle.close()
 
-        let entries = LogViewModel().entries(sessionLogAt: url, workspace: workspace)
+        let rows = LogViewModel().addressedRows(sessionLogAt: url, workspace: workspace)
 
-        let targets = entries.compactMap { entry -> LogEditTarget? in
-            guard case .comment = entry.row else { return nil }
-            return entry.target
+        let targets = rows.compactMap { addressed -> LogEditTarget? in
+            guard case .comment = addressed.row else { return nil }
+            return addressed.target
         }
         XCTAssertEqual(targets, [.sessionLine(index: 1), .sessionLine(index: 3)])
-        XCTAssertNil(entries.first { if case .sessionStarted = $0.row { true } else { false } }?
+        XCTAssertNil(rows.first { if case .sessionStarted = $0.row { true } else { false } }?
             .target, "the evening's boundary is not the DM's to edit")
     }
 
@@ -473,7 +473,7 @@ final class LogViewModelTests: XCTestCase {
             .sessionEnded(endedAt: at),                                                        // 8
         ])
 
-        let addressed = LogViewModel().entries(sessionLogAt: url, workspace: workspace)
+        let addressed = LogViewModel().addressedRows(sessionLogAt: url, workspace: workspace)
             .compactMap(\.target)
 
         XCTAssertEqual(addressed, [1, 2, 3, 4, 5].map { .sessionLine(index: $0) })
@@ -500,14 +500,15 @@ final class LogViewModelTests: XCTestCase {
         ]
         let file = directory.appendingPathComponent("fight.jsonl")
 
-        let entries = LogViewModel.combatEntries(lines, addresses: [0, 1], logFile: file)
+        let rows = LogViewModel.addressedCombatRows(lines, addresses: [0, 1], logFile: file)
 
-        let addressed = entries.compactMap { entry -> Change? in
-            guard entry.target != nil, case let .change(change, _) = entry.row else { return nil }
+        let editable = rows.compactMap { addressed -> Change? in
+            guard addressed.target != nil,
+                  case let .change(change, _) = addressed.row else { return nil }
             return change
         }
-        XCTAssertEqual(addressed, [moved, hit])
-        XCTAssertEqual(entries.first { $0.row == .change(hit, combatantName: "Grix") }?.target,
+        XCTAssertEqual(editable, [moved, hit])
+        XCTAssertEqual(rows.first { $0.row == .change(hit, combatantName: "Grix") }?.target,
                        .combatChange(logFile: file, line: 1, change: 6))
         XCTAssertFalse(LogRow.change(moved, combatantName: "Grix").canBeEdited)
         XCTAssertTrue(LogRow.change(hit, combatantName: "Grix").canBeEdited)

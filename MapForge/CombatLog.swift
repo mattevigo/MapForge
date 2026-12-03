@@ -319,10 +319,11 @@ extension Change: Codable {
 
 /// One line of a Combat Log.
 ///
-/// The file is JSONL — one of these per line, appended and never rewritten. A Turn's line
+/// The file is JSONL — one of these per line, appended as the fight runs. A Turn's line
 /// is written when the Turn ends; a Correction is a new line naming the Turn it amends,
-/// which is what keeps the file append-only while still letting a DM fix Round 2 from
-/// Round 4. See `docs/adr/0010-corrections-are-appended-never-edited.md`.
+/// which is how the correction cursor lets a DM fix Round 2 from Round 4 without touching
+/// Round 2's line. See `docs/adr/0010-corrections-are-appended-never-edited.md`. The DM can
+/// also change or remove any of these from the Log View, which rewrites the file (ADR-0038).
 enum LogLine: Equatable {
     /// Opens the file. Carries the settled Order and a snapshot of every Combatant, so
     /// this line alone reconstructs the state the fight began in.

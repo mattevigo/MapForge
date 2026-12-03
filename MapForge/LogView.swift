@@ -67,7 +67,7 @@ enum LogViewPolicy {
 /// Thin over `LogViewModel`: every ordering rule is decided there, and this draws the rows it
 /// is handed in the order it is handed them. See `docs/adr/0016-the-log-view-splices-it-does-not-merge.md`.
 struct LogView: View {
-    let entries: [LogEntry]
+    let rows: [AddressedLogRow]
     let hasWorkspace: Bool
     let hasSession: Bool
     /// What a "moved" Line's distance is read in. Lines store squares, so a switch re-reads
@@ -75,8 +75,6 @@ struct LogView: View {
     let unit: DistanceUnit
     /// The DM changed or removed a Line (ADR-0038). Already confirmed when it is a removal.
     var onEdit: (LogEditTarget, LineEdit) -> Void = { _, _ in }
-
-    private var rows: [LogRow] { entries.map(\.row) }
 
     /// The row whose Edit popover is open, by position.
     @State private var editing: Int?
@@ -142,13 +140,13 @@ struct LogView: View {
                 // built by hand so the indentation that carries the grouping is a property of
                 // the row rather than a shape this view has to walk.
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                        LogRowView(row: entry.row, unit: unit)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, addressed in
+                        LogRowView(row: addressed.row, unit: unit)
                             .contentShape(Rectangle())
-                            .contextMenu { menu(for: entry, at: index) }
+                            .contextMenu { menu(for: addressed, at: index) }
                             .popover(isPresented: isEditing(index), arrowEdge: .trailing) {
-                                if let target = entry.target {
-                                    LineEditor(row: entry.row) { edit in
+                                if let target = addressed.target {
+                                    LineEditor(row: addressed.row) { edit in
                                         editing = nil
                                         onEdit(target, edit)
                                     } cancel: {
@@ -204,9 +202,9 @@ struct LogView: View {
     /// **Edit…** where the Line can take one, and **Remove** on every Line the DM may edit.
     /// A row with no target has no menu at all — a heading or a boundary is structure.
     @ViewBuilder
-    private func menu(for entry: LogEntry, at index: Int) -> some View {
-        if let target = entry.target {
-            if entry.row.canBeEdited {
+    private func menu(for addressed: AddressedLogRow, at index: Int) -> some View {
+        if let target = addressed.target {
+            if addressed.row.canBeEdited {
                 Button("Edit…") { editing = index }
             }
             Button("Remove", role: .destructive) { removing = target }
@@ -407,8 +405,12 @@ struct LineEditor: View {
         }
     }
 
-    /// What Save would write, or nil while the fields cannot make one.
+    /// What Save would write, or nil while the fields cannot make one the Line takes.
     private var edit: LineEdit? {
+        fieldsEdit.flatMap { LineEditPolicy.canSave($0, for: row) ? $0 : nil }
+    }
+
+    private var fieldsEdit: LineEdit? {
         switch form {
         case .text:
             LineEditPolicy.canSave(text: text) ? .text(text) : nil

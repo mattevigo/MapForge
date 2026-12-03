@@ -219,7 +219,7 @@ struct RollSheet: View {
 
 /// The twenty faces of a d20, two rows of ten, the one the die showed lit.
 ///
-/// Shared by the Roll sheet and the Log View's editor, so a Roll is recorded and corrected
+/// Shared by the Roll sheet and the Log View's editor, so a Roll is recorded and changed
 /// with the same gesture.
 struct D20Faces: View {
     @Binding var face: Int?

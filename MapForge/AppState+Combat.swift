@@ -610,20 +610,23 @@ extension AppState {
             }
             return
         }
-        try? logWriter.rewrite { lines in
-            // Checked against the fight before the file is touched: if the two disagree
-            // about the line, the edit is refused and the file is written back unchanged.
-            var edited = lines
-            let applied = try CombatLogEditing.apply(edit, toChange: change, ofLineAt: line,
-                                                     in: &edited)
-            guard EncounterControl.replaceLine(at: applied.decodedIndex,
-                                               original: applied.original,
-                                               with: applied.edited, in: &live) else {
-                throw LineEditRefused()
+        // The fight follows the file and never runs ahead of it: `live` is only kept when
+        // the rewrite reached the disk.
+        do {
+            try logWriter.rewrite { lines in
+                // Checked against the fight before the file is touched: if the two disagree
+                // about the line, the edit is refused and the file is written back unchanged.
+                let applied = try CombatLogEditing.apply(edit, toChange: change, ofLineAt: line,
+                                                         in: &lines)
+                guard EncounterControl.replaceLine(at: applied.decodedIndex,
+                                                   original: applied.original,
+                                                   with: applied.edited, in: &live) else {
+                    throw LineEditRefused()
+                }
             }
-            lines = edited
+        } catch {
+            return
         }
-        guard live != encounter else { return }
         encounter = live
         syncStatsFromEncounter(live)
     }

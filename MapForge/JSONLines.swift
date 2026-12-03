@@ -17,6 +17,20 @@ enum JSONLines {
         return lines(of: try Data(contentsOf: url))
     }
 
+    /// Every line of the file at `url` that decodes as `type`, with its place among the
+    /// file's lines — the address the DM's edits are made at (ADR-0038). The places of lines
+    /// that could not be decoded are skipped, not renumbered.
+    static func decoded<Line: Decodable>(_ type: Line.Type, at url: URL,
+                                         decoder: JSONDecoder,
+                                         fileManager: FileManager = .default)
+        throws -> [(index: Int, line: Line)] {
+        try lines(at: url, fileManager: fileManager)
+            .enumerated()
+            .compactMap { index, data in
+                (try? decoder.decode(type, from: data)).map { (index, $0) }
+            }
+    }
+
     /// Rewrites the file at `url` as `edit` leaves its lines (ADR-0038).
     ///
     /// Atomic — a new file written beside it and moved into place — so a crash mid-edit leaves
@@ -32,5 +46,22 @@ enum JSONLines {
             data.append(0x0A)
         }
         try data.write(to: url, options: .atomic)
+    }
+
+    /// `rewrite(_:_:)` for a file a writer holds open to append to.
+    ///
+    /// The file is replaced, not written into, so `handle` would go on appending to the old
+    /// one — a file nobody can see. It is closed first and reopened, at its end, on whatever
+    /// is there afterwards, the edit refused or not.
+    static func rewrite(_ url: URL, reopening handle: inout FileHandle,
+                        _ edit: (inout [Data]) throws -> Void) throws {
+        try handle.close()
+        defer {
+            if let reopened = try? FileHandle(forWritingTo: url) {
+                _ = try? reopened.seekToEnd()
+                handle = reopened
+            }
+        }
+        try rewrite(url, edit)
     }
 }

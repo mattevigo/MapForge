@@ -409,12 +409,12 @@ final class CharacterFollowsTheFightTests: XCTestCase {
 
     /// Where the Log View puts the row drawing `change`.
     private func logTarget(of change: Change, in app: AppState) throws -> LogEditTarget {
-        let entries = LogViewModel().entries(
+        let rows = LogViewModel().addressedRows(
             sessionLogAt: try XCTUnwrap(app.sessionLogURL),
             workspace: Workspace(url: directory),
             liveEncounterLines: app.encounter?.lines ?? [],
             livePendingChanges: app.encounter?.pendingChanges ?? [])
-        return try XCTUnwrap(entries.first {
+        return try XCTUnwrap(rows.first {
             if case let .change(drawn, _) = $0.row { drawn == change } else { false }
         }?.target, "the row drawing \(change) is addressed")
     }

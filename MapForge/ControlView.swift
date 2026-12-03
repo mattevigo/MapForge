@@ -113,7 +113,7 @@ struct ControlView: View {
     @State private var showingLog = false
 
     /// The evening as rows, rebuilt on every append. Empty until the Log View is opened.
-    @State private var logEntries: [LogEntry] = []
+    @State private var addressedLogRows: [AddressedLogRow] = []
 
     /// Held rather than built per reload: its readers are injection points, so a caller that
     /// wants one reader for the session's life can have one.
@@ -514,7 +514,7 @@ struct ControlView: View {
 
                 preview
             } else {
-                LogView(entries: logEntries, hasWorkspace: appState.workspace != nil,
+                LogView(rows: addressedLogRows, hasWorkspace: appState.workspace != nil,
                         hasSession: appState.session != nil, unit: appState.distanceUnit,
                         onEdit: { target, edit in appState.editLog(target, edit) })
             }
@@ -2033,10 +2033,10 @@ struct ControlView: View {
         guard showingLog,
               let workspace = appState.workspace,
               let url = appState.sessionLogURL else {
-            logEntries = []
+            addressedLogRows = []
             return
         }
-        logEntries = logModel.entries(sessionLogAt: url, workspace: workspace,
+        addressedLogRows = logModel.addressedRows(sessionLogAt: url, workspace: workspace,
                                       liveEncounterLines: appState.encounter?.lines ?? [],
                                       livePendingChanges: appState.encounter?.pendingChanges ?? [])
     }

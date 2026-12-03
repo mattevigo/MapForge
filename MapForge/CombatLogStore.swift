@@ -52,10 +52,11 @@ extension LogLine {
 
 /// Appends lines to one Encounter's Combat Log.
 ///
-/// Append-only, one line per call, flushed on every call. A Turn ending is the durability
-/// boundary the whole format is built on — see
-/// `docs/adr/0008-combat-is-an-append-only-turn-log.md` — so nothing here is debounced and
-/// nothing is ever read back and rewritten.
+/// One line per call, flushed on every call. A Turn ending is the durability boundary the
+/// whole format is built on — see `docs/adr/0008-combat-is-an-append-only-turn-log.md` — so
+/// nothing here is debounced. The one rewrite is the DM's own edit from the Log View
+/// (ADR-0038), and it goes through here so the handle appends to the file that replaced the
+/// old one.
 final class CombatLogWriter {
     /// The file this writer appends to. One per Encounter, named for when it started.
     let url: URL
@@ -76,8 +77,8 @@ final class CombatLogWriter {
 
     /// Reopens an existing Log to append to it — the writer a resumed fight needs.
     ///
-    /// Seeks to the end and adds to what is there. A Log is never rewritten, so picking one
-    /// up again is the same operation as starting it, minus creating the file.
+    /// Seeks to the end and adds to what is there, so picking a Log up again is the same
+    /// operation as starting it, minus creating the file.
     init(reopening url: URL) throws {
         self.url = url
         handle = try FileHandle(forWritingTo: url)
@@ -96,19 +97,8 @@ final class CombatLogWriter {
 
     /// Rewrites the Log as `edit` leaves its lines (`JSONLines.rewrite`) — the DM's edit
     /// from the Log View, the one rewrite there is (ADR-0038).
-    ///
-    /// The file is replaced, not written into, so the open handle would go on appending the
-    /// fight's next Turns to the old one. It is closed first and reopened on whatever is
-    /// there afterwards, the edit refused or not.
     func rewrite(_ edit: (inout [Data]) throws -> Void) throws {
-        try handle.close()
-        defer {
-            if let reopened = try? FileHandle(forWritingTo: url) {
-                _ = try? reopened.seekToEnd()
-                handle = reopened
-            }
-        }
-        try JSONLines.rewrite(url, edit)
+        try JSONLines.rewrite(url, reopening: &handle, edit)
     }
 
     func close() throws {
@@ -135,14 +125,10 @@ struct CombatLogReader {
     }
 
     /// Every line this version can decode, with its place among the file's lines
-    /// (`JSONLines`) — the address the DM's edits are made at (ADR-0038).
+    /// (`JSONLines.decoded`) — the address the DM's edits are made at (ADR-0038).
     func readAddressed(at url: URL) throws -> [(index: Int, line: LogLine)] {
-        let decoder = CombatLogFile.decoder()
-        return try JSONLines.lines(at: url, fileManager: fileManager)
-            .enumerated()
-            .compactMap { index, data in
-                (try? decoder.decode(LogLine.self, from: data)).map { (index, $0) }
-            }
+        try JSONLines.decoded(LogLine.self, at: url, decoder: CombatLogFile.decoder(),
+                              fileManager: fileManager)
     }
 
     /// Every Encounter fought on a Map, oldest first. The filenames sort as text because

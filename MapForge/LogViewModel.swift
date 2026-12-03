@@ -84,7 +84,7 @@ extension LogRow {
 ///
 /// Beside the row rather than inside it: `LogRow` is what a Line *says*, compared by value
 /// throughout, and where it sits in a file is not part of that.
-struct LogEntry: Equatable {
+struct AddressedLogRow: Equatable {
     var row: LogRow
     var target: LogEditTarget?
 }
@@ -119,31 +119,31 @@ struct LogViewModel {
               workspace: Workspace,
               liveEncounterLines: [LogLine] = [],
               livePendingChanges: [Change] = []) -> [LogRow] {
-        entries(sessionLogAt: url, workspace: workspace,
+        addressedRows(sessionLogAt: url, workspace: workspace,
                 liveEncounterLines: liveEncounterLines,
                 livePendingChanges: livePendingChanges).map(\.row)
     }
 
     /// The evening as rows, each with the address of its Line when the DM may edit it.
-    func entries(sessionLogAt url: URL,
+    func addressedRows(sessionLogAt url: URL,
                  workspace: Workspace,
                  liveEncounterLines: [LogLine] = [],
-                 livePendingChanges: [Change] = []) -> [LogEntry] {
-        let addressed = (try? sessionReader.readAddressed(at: url)) ?? []
-        let lines = addressed.map(\.line)
+                 livePendingChanges: [Change] = []) -> [AddressedLogRow] {
+        let fileLines = (try? sessionReader.readAddressed(at: url)) ?? []
+        let lines = fileLines.map(\.line)
         let liveIndex = Self.unclosedEncounterIndex(in: lines)
-        var entries: [LogEntry] = []
+        var evening: [AddressedLogRow] = []
         var currentMap: String?
         var hasSeenMap = false
 
         /// A row with nothing of the DM's to edit.
-        func append(_ rows: [LogRow]) { entries += rows.map { LogEntry(row: $0) } }
+        func append(_ rows: [LogRow]) { evening += rows.map { AddressedLogRow(row: $0) } }
         /// A row whose Line the DM may edit, addressed by its place in the file.
         func append(_ row: LogRow, line fileIndex: Int) {
-            entries.append(LogEntry(row: row, target: .sessionLine(index: fileIndex)))
+            evening.append(AddressedLogRow(row: row, target: .sessionLine(index: fileIndex)))
         }
 
-        for (index, (fileIndex, line)) in addressed.enumerated() {
+        for (index, (fileIndex, line)) in fileLines.enumerated() {
             // A Map change is inferred, never recorded. The first Line establishes the Map
             // rather than announcing it: a separator above the opening line would be a change
             // from nothing.
@@ -171,9 +171,9 @@ struct LogViewModel {
                 // silent for a fight's whole extent (ADR-0014), so a pointer with no close
                 // after it is the fight happening now.
                 let isLive = !liveEncounterLines.isEmpty && index == liveIndex
-                entries += encounterRows(map: map, logFile: logFile, workspace: workspace,
-                                         liveLines: isLive ? liveEncounterLines : [],
-                                         pending: isLive ? livePendingChanges : [])
+                evening += encounterRows(map: map, logFile: logFile, workspace: workspace,
+                                        liveLines: isLive ? liveEncounterLines : [],
+                                        pending: isLive ? livePendingChanges : [])
             case .encounterEnded:
                 append([.encounterEnded])
             case let .characterChanged(numbers, _, _, _, at):
@@ -184,7 +184,7 @@ struct LogViewModel {
                 append([.unreadableLine])
             }
         }
-        return entries
+        return evening
     }
 
     /// The pointer no `encounterEnded` closes, if there is one.
@@ -207,7 +207,7 @@ struct LogViewModel {
 
     /// One fight: its pointer row, then its Turns, then whatever closes it.
     private func encounterRows(map: String?, logFile: String, workspace: Workspace,
-                               liveLines: [LogLine], pending: [Change]) -> [LogEntry] {
+                               liveLines: [LogLine], pending: [Change]) -> [AddressedLogRow] {
         let logURL = SessionMapPath.resolve(map, in: workspace)
             .map { StatsStore.combatDirectory(forMapAt: $0).appendingPathComponent(logFile) }
 
@@ -221,11 +221,11 @@ struct LogViewModel {
                 disk.count == liveLines.count
                     && zip(disk, liveLines).allSatisfy { $0.line.isSameOnDisk(as: $1) }
             } ?? false
-            return [LogEntry(row: .encounterStarted(map: map, isLive: true))]
-                + Self.combatEntries(liveLines,
+            return [AddressedLogRow(row: .encounterStarted(map: map, isLive: true))]
+                + Self.addressedCombatRows(liveLines,
                                      addresses: agrees ? onDisk?.map(\.index) : nil,
                                      logFile: logURL)
-                + Self.liveTurnEntries(liveLines, pending: pending)
+                + Self.addressedLiveTurnRows(liveLines, pending: pending)
         }
         // Missing or unparseable is unreadable; **empty is not**. A fight the DM stopped
         // before anyone took a Turn wrote a real file with nothing in it, and reporting that
@@ -234,10 +234,10 @@ struct LogViewModel {
         guard let logURL,
               fileManager.fileExists(atPath: logURL.path),
               let addressed = try? combatReader.readAddressed(at: logURL) else {
-            return [LogEntry(row: .encounterUnreadable(map: map, logFile: logFile))]
+            return [AddressedLogRow(row: .encounterUnreadable(map: map, logFile: logFile))]
         }
-        return [LogEntry(row: .encounterStarted(map: map, isLive: false))]
-            + Self.combatEntries(addressed.map(\.line), addresses: addressed.map(\.index),
+        return [AddressedLogRow(row: .encounterStarted(map: map, isLive: false))]
+            + Self.addressedCombatRows(addressed.map(\.line), addresses: addressed.map(\.index),
                                  logFile: logURL)
     }
 
@@ -258,11 +258,11 @@ struct LogViewModel {
 
     /// The same rows, each buffered Change the DM may edit addressed by its place in the
     /// buffer (ADR-0038).
-    static func liveTurnEntries(_ lines: [LogLine], pending: [Change]) -> [LogEntry] {
+    static func addressedLiveTurnRows(_ lines: [LogLine], pending: [Change]) -> [AddressedLogRow] {
         let rows = liveTurnRows(lines, pending: pending)
         guard !rows.isEmpty else { return [] }
-        return [LogEntry(row: rows[0])] + zip(rows.dropFirst(), pending.indices).map { row, index in
-            LogEntry(row: row,
+        return [AddressedLogRow(row: rows[0])] + zip(rows.dropFirst(), pending.indices).map { row, index in
+            AddressedLogRow(row: row,
                      target: pending[index].canBeRemoved
                         ? .pendingChange(index: index, expected: pending[index]) : nil)
         }
@@ -271,25 +271,25 @@ struct LogViewModel {
     /// A Combat Log as rows: Rounds grouping Turns, Turns grouping Changes, Corrections drawn
     /// beneath the Turn they name.
     static func combatRows(_ lines: [LogLine]) -> [LogRow] {
-        combatEntries(lines, addresses: nil, logFile: nil).map(\.row)
+        addressedCombatRows(lines, addresses: nil, logFile: nil).map(\.row)
     }
 
     /// The same rows, each Change the DM may edit addressed by `addresses[i]` — line *i*'s
     /// place in the file at `logFile` — and its place in that line. Nothing is addressed
     /// without both.
-    static func combatEntries(_ lines: [LogLine], addresses: [Int]?,
-                              logFile: URL?) -> [LogEntry] {
+    static func addressedCombatRows(_ lines: [LogLine], addresses: [Int]?,
+                              logFile: URL?) -> [AddressedLogRow] {
         let names = CombatantNames(lines)
 
-        func entries(_ changes: [Change], line: Int,
-                     as row: (Change, String) -> LogRow) -> [LogEntry] {
+        func changeRows(_ changes: [Change], line: Int,
+                        as row: (Change, String) -> LogRow) -> [AddressedLogRow] {
             changes.enumerated().map { offset, change in
                 var target: LogEditTarget?
                 if let address = addresses?[line], let logFile, change.canBeRemoved {
                     target = .combatChange(logFile: logFile, line: address, change: offset)
                 }
-                return LogEntry(row: row(change, names.name(of: change.combatantID)),
-                                target: target)
+                return AddressedLogRow(row: row(change, names.name(of: change.combatantID)),
+                                       target: target)
             }
         }
 
@@ -301,7 +301,7 @@ struct LogViewModel {
                 .append((round, line, changes))
         }
 
-        var rows: [LogEntry] = []
+        var rows: [AddressedLogRow] = []
         var round: Int?
         var targeted: Set<TurnKey> = []
 
@@ -311,20 +311,20 @@ struct LogViewModel {
                 continue
             case let .turn(turnRound, combatantID, changes, _):
                 if round != turnRound {
-                    rows.append(LogEntry(row: .roundHeading(round: turnRound)))
+                    rows.append(AddressedLogRow(row: .roundHeading(round: turnRound)))
                     round = turnRound
                 }
                 let name = names.name(of: combatantID)
                 // An empty Turn still appears: a run of them is the answer to "when did the
                 // ogre stop doing anything", and hiding them makes the Round's count wrong.
-                rows.append(LogEntry(row: .turn(combatantName: name)))
-                rows += entries(changes, line: index) { .change($0, combatantName: $1) }
+                rows.append(AddressedLogRow(row: .turn(combatantName: name)))
+                rows += changeRows(changes, line: index) { .change($0, combatantName: $1) }
 
                 let key = TurnKey(round: turnRound, combatantID: combatantID)
                 for correction in corrections[key] ?? [] {
-                    rows.append(LogEntry(row: .correction(targetRound: correction.round,
+                    rows.append(AddressedLogRow(row: .correction(targetRound: correction.round,
                                                           targetCombatantName: name)))
-                    rows += entries(correction.changes, line: correction.line) {
+                    rows += changeRows(correction.changes, line: correction.line) {
                         .correctionChange($0, combatantName: $1)
                     }
                 }
@@ -333,7 +333,7 @@ struct LogViewModel {
                 // Drawn where the file put it only when its Turn never arrives. A Correction
                 // whose Turn exists was already drawn beneath it.
                 if !targeted.contains(TurnKey(round: round, combatantID: combatantID)) {
-                    rows.append(LogEntry(row: .orphanCorrection(targetRound: round)))
+                    rows.append(AddressedLogRow(row: .orphanCorrection(targetRound: round)))
                 }
             case .encounterEnded:
                 continue

@@ -84,6 +84,11 @@ retroactively have been elsewhere. A Roll is exempt for the mirror reason. It is
 something that happened *now*, at the table; filing it against a Turn three Rounds ago would
 put it permanently in the wrong Round of an append-only file.
 
+*Revisited in ADR-0038: the correction cursor still cannot file a Roll against a past Turn,
+but the DM can change a Roll already in a Log — its face, Modifier and Difficulty Class — or
+remove it, from the Log View. That edits the Roll where it was made rather than filing a new
+one in the wrong Round.*
+
 ## What is not stored
 
 **The outcome.** Success is `d20 + modifier >= DC`, computed on read. A stored boolean is a

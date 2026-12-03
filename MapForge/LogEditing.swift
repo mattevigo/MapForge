@@ -45,17 +45,32 @@ struct LineEditRefused: Error {}
 enum SessionLogEditing {
     static func apply(_ edit: LineEdit, toLineAt index: Int, in lines: inout [Data]) throws {
         guard lines.indices.contains(index) else { throw LineEditRefused() }
+        let line = try SessionLogFile.decoder().decode(SessionLine.self, from: lines[index])
         if edit == .remove {
+            // Checked here and not only in the menu: an address gone stale must not take
+            // the evening's opening line, or a fight's pointer, with it.
+            guard line.canBeRemoved else { throw LineEditRefused() }
             lines.remove(at: index)
             return
         }
-        let line = try SessionLogFile.decoder().decode(SessionLine.self, from: lines[index])
         guard let edited = line.applying(edit) else { throw LineEditRefused() }
         lines[index] = try SessionLogFile.encoder().encode(edited)
     }
 }
 
 extension SessionLine {
+    /// Whether the DM may remove this Line (ADR-0038). The evening's and each fight's
+    /// boundaries never: they are how a reader finds a fight inside an evening (ADR-0014,
+    /// ADR-0016).
+    var canBeRemoved: Bool {
+        switch self {
+        case .comment, .pawnMoved, .savingThrow, .abilityCheck, .characterChanged, .longRest:
+            true
+        case .sessionStarted, .sessionEnded, .encounterStarted, .encounterEnded, .unrecognised:
+            false
+        }
+    }
+
     /// This Line with `edit` applied, keeping everything the edit does not name — its Map,
     /// its time, the Pawn beside it — or nil when the edit does not fit this kind of Line.
     func applying(_ edit: LineEdit) -> SessionLine? {
@@ -214,13 +229,30 @@ enum CombatLogEditing {
 /// Asked every time, as "End the session?" is: a removal leaves no trace to undo it from
 /// (ADR-0038), and a DM who knows the button always asks never has to wonder.
 enum RemoveLinePrompt {
-    static var title: String { String(localized: "Remove from the log?") }
-    static var message: String { String(localized: "It will be gone from the log for good.") }
+    static var title: String { String(localized: "Remove from the Log?") }
+    static var message: String { String(localized: "It will be gone from the Log for good.") }
 }
 
 enum LineEditPolicy {
     /// An empty Comment or note is not one. Removing it is the other button.
     static func canSave(text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Whether Save can write `edit` to the Line `row` draws — asked of the same rules the
+    /// write itself applies, so a Save that would be refused is never offered: exhaustion
+    /// past 6, a blank text.
+    static func canSave(_ edit: LineEdit, for row: LogRow) -> Bool {
+        if case let .text(text) = edit, !canSave(text: text) { return false }
+        switch row {
+        case let .change(change, _), let .correctionChange(change, _):
+            return change.applying(edit) != nil
+        case .comment:
+            if case .text = edit { return true } else { return false }
+        case .savingThrow, .abilityCheck:
+            if case .roll = edit { return true } else { return false }
+        default:
+            return false
+        }
     }
 }
