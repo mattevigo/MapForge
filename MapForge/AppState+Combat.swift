@@ -628,6 +628,18 @@ extension AppState {
         syncStatsFromEncounter(live)
     }
 
+    /// Changes or removes a Change still in the open Turn (ADR-0038). The fight re-folds and
+    /// a Player's numbers reach their Character, as for any Change; nothing is written until
+    /// the Turn ends.
+    func editOpenTurn(at index: Int, expected: Change, _ edit: LineEdit) {
+        guard var live = encounter,
+              EncounterControl.editPending(at: index, expected: expected, edit, in: &live) else {
+            return
+        }
+        encounter = live
+        syncStatsFromEncounter(live)
+    }
+
     /// Whether two URLs name one file, however each was spelled — a Workspace path and a
     /// Map's path can reach the same folder through `/private` and without it.
     private static func sameFile(_ a: URL, _ b: URL) -> Bool {

@@ -225,7 +225,7 @@ struct LogViewModel {
                 + Self.combatEntries(liveLines,
                                      addresses: agrees ? onDisk?.map(\.index) : nil,
                                      logFile: logURL)
-                + Self.liveTurnRows(liveLines, pending: pending).map { LogEntry(row: $0) }
+                + Self.liveTurnEntries(liveLines, pending: pending)
         }
         // Missing or unparseable is unreadable; **empty is not**. A fight the DM stopped
         // before anyone took a Turn wrote a real file with nothing in it, and reporting that
@@ -254,6 +254,18 @@ struct LogViewModel {
         return [.liveTurn(round: state.round,
                           combatantName: state.name(of: active) ?? String(localized: "Unknown Combatant"))]
             + pending.map { .change($0, combatantName: names.name(of: $0.combatantID)) }
+    }
+
+    /// The same rows, each buffered Change the DM may edit addressed by its place in the
+    /// buffer (ADR-0038).
+    static func liveTurnEntries(_ lines: [LogLine], pending: [Change]) -> [LogEntry] {
+        let rows = liveTurnRows(lines, pending: pending)
+        guard !rows.isEmpty else { return [] }
+        return [LogEntry(row: rows[0])] + zip(rows.dropFirst(), pending.indices).map { row, index in
+            LogEntry(row: row,
+                     target: pending[index].canBeRemoved
+                        ? .pendingChange(index: index, expected: pending[index]) : nil)
+        }
     }
 
     /// A Combat Log as rows: Rounds grouping Turns, Turns grouping Changes, Corrections drawn

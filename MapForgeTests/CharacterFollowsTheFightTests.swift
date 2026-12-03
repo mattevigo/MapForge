@@ -488,4 +488,20 @@ final class CharacterFollowsTheFightTests: XCTestCase {
         XCTAssertEqual(encounter.blocks[inTheCellar.id]?.currentHP, 20)
         XCTAssertEqual(currentHP(of: durga, in: app), 20)
     }
+
+    /// The open Turn is no different: its buffer re-folds and the Character follows.
+    func testChangingABufferedHitFromTheLogMovesTheCharacter() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("cellar", in: app)
+        let pawn = try stamp(durga, in: app)
+        app.startEncounter()
+        app.editStatBlock(for: pawn.id) { $0.currentHP = 20 }
+
+        app.editLog(try logTarget(of: .hpChanged(combatantID: pawn.id, from: 48, to: 20), in: app),
+                    .number(41))
+
+        XCTAssertEqual(app.encounter?.pendingChanges,
+                       [.hpChanged(combatantID: pawn.id, from: 48, to: 41)])
+        XCTAssertEqual(currentHP(of: durga, in: app), 41)
+    }
 }

@@ -180,6 +180,8 @@ extension AppState {
             try? sessionWriter.rewrite { try SessionLogEditing.apply(edit, toLineAt: index, in: &$0) }
         case let .combatChange(logFile, line, change):
             editCombatLog(at: logFile, line: line, change: change, edit)
+        case let .pendingChange(index, expected):
+            editOpenTurn(at: index, expected: expected, edit)
         }
         // An open Log View re-reads on this. A stopped fight's file changes nothing else
         // the view watches, so this is what shows the edit.

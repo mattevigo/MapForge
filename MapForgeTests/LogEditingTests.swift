@@ -394,4 +394,70 @@ final class LogEditingTests: XCTestCase {
         XCTAssertEqual(Array(after[..<3]), Array(before[..<3]))
         XCTAssertEqual(goblinHP(state), 9)
     }
+
+    // MARK: A Change in the open Turn (ticket 05)
+
+    /// The buffer is on no disk yet: taking a Change out of it re-folds the fight and writes
+    /// nothing.
+    func testRemovingABufferedHitReturnsTheGoblinAndWritesNothing() throws {
+        let state = try fightWithTheGoblin()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 12 }
+        let hit = Change.hpChanged(combatantID: goblin.id, from: 20, to: 12)
+        let onDisk = try rawLines(combatLogURL(state))
+
+        state.editLog(try target(of: hit, in: state), .remove)
+
+        XCTAssertEqual(goblinHP(state), 20)
+        XCTAssertEqual(state.encounter?.pendingChanges, [])
+        XCTAssertEqual(try rawLines(combatLogURL(state)), onDisk)
+    }
+
+    func testEndingTheTurnAfterAnEditWritesTheBufferAsEdited() throws {
+        let state = try fightWithTheGoblin()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 12 }
+        let hit = Change.hpChanged(combatantID: goblin.id, from: 20, to: 12)
+
+        state.editLog(try target(of: hit, in: state), .number(14))
+        state.endTurn()
+
+        guard case let .turn(_, _, changes, _) = try combatLines(state).last else {
+            return XCTFail("the Turn was written")
+        }
+        XCTAssertEqual(changes, [.hpChanged(combatantID: goblin.id, from: 20, to: 14)])
+    }
+
+    /// The buffer is always the live Turn's, wherever the correction cursor is.
+    func testWhileCorrectingABufferedChangeIsStillEditedInTheBuffer() throws {
+        let state = try fightWithTheGoblin()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 12 }
+        state.endTurn()
+        state.addNote("Snarls")
+        let note = Change.noteAdded(combatantID: goblin.id, text: "Snarls")
+        let target = try target(of: note, in: state)
+        state.stepBackForCorrection()
+        let linesBefore = try combatLines(state).count
+
+        state.editLog(target, .text("Snarls and flees"))
+
+        XCTAssertEqual(state.encounter?.pendingChanges,
+                       [.noteAdded(combatantID: goblin.id, text: "Snarls and flees")])
+        XCTAssertEqual(try combatLines(state).count, linesBefore, "no Correction was written")
+    }
+
+    /// The Turn ended while the popover was open: the index now names nothing, and the edit
+    /// must not land on whatever took its place.
+    func testAnEditToABufferedChangeThatIsNoLongerThereChangesNothing() throws {
+        let state = try fightWithTheGoblin()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 12 }
+        let target = try target(of: .hpChanged(combatantID: goblin.id, from: 20, to: 12),
+                                in: state)
+        state.endTurn()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 3 }
+
+        state.editLog(target, .remove)
+
+        XCTAssertEqual(goblinHP(state), 3)
+        XCTAssertEqual(state.encounter?.pendingChanges,
+                       [.hpChanged(combatantID: goblin.id, from: 12, to: 3)])
+    }
 }

@@ -10,6 +10,10 @@ enum LogEditTarget: Equatable {
     case sessionLine(index: Int)
     /// One Change inside a Turn's or a Correction's line of the Combat Log at `logFile`.
     case combatChange(logFile: URL, line: Int, change: Int)
+    /// One Change still in the open Turn's buffer, on no disk yet. Carries the Change it
+    /// expects to find: the Turn can end while the Log View is open, and an index alone
+    /// would then name whatever took its place.
+    case pendingChange(index: Int, expected: Change)
 }
 
 /// What the DM did to a Line.
