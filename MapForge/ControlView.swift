@@ -113,7 +113,7 @@ struct ControlView: View {
     @State private var showingLog = false
 
     /// The evening as rows, rebuilt on every append. Empty until the Log View is opened.
-    @State private var logRows: [LogRow] = []
+    @State private var logEntries: [LogEntry] = []
 
     /// Held rather than built per reload: its readers are injection points, so a caller that
     /// wants one reader for the session's life can have one.
@@ -514,8 +514,9 @@ struct ControlView: View {
 
                 preview
             } else {
-                LogView(rows: logRows, hasWorkspace: appState.workspace != nil,
-                        hasSession: appState.session != nil, unit: appState.distanceUnit)
+                LogView(entries: logEntries, hasWorkspace: appState.workspace != nil,
+                        hasSession: appState.session != nil, unit: appState.distanceUnit,
+                        onEdit: { target, edit in appState.editLog(target, edit) })
             }
 
             // The Comment Bar, beneath the Map and the width of the Map column — it used to
@@ -2032,12 +2033,12 @@ struct ControlView: View {
         guard showingLog,
               let workspace = appState.workspace,
               let url = appState.sessionLogURL else {
-            logRows = []
+            logEntries = []
             return
         }
-        logRows = logModel.rows(sessionLogAt: url, workspace: workspace,
-                                liveEncounterLines: appState.encounter?.lines ?? [],
-                                livePendingChanges: appState.encounter?.pendingChanges ?? [])
+        logEntries = logModel.entries(sessionLogAt: url, workspace: workspace,
+                                      liveEncounterLines: appState.encounter?.lines ?? [],
+                                      livePendingChanges: appState.encounter?.pendingChanges ?? [])
     }
 
     /// `hasEncounter` is read from the Session's own suspension rather than from

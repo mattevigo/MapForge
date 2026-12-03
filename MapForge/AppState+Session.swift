@@ -166,6 +166,22 @@ extension AppState {
         session = live
     }
 
+    // MARK: The DM's edits
+
+    /// Changes or removes a Line from the Log View (ADR-0038).
+    ///
+    /// No trace is left: a changed Line reads as if written that way, and a removed one is
+    /// gone. Allowed mid-fight — an edit records nothing, so the Session Log's silence during
+    /// an Encounter (ADR-0014) holds. A refused edit changes nothing on disk.
+    func editLog(_ target: LogEditTarget, _ edit: LineEdit) {
+        switch target {
+        case let .sessionLine(index):
+            guard let sessionWriter else { return }
+            try? sessionWriter.rewrite { try SessionLogEditing.apply(edit, toLineAt: index, in: &$0) }
+            noteSessionLineWritten()
+        }
+    }
+
     // MARK: Writing
 
     /// Appends immediately, never debounced — the durability the Combat Log already has.

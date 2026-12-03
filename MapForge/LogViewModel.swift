@@ -80,6 +80,15 @@ extension LogRow {
     }
 }
 
+/// A row of the Log View and, when the DM may change or remove its Line, where that Line is.
+///
+/// Beside the row rather than inside it: `LogRow` is what a Line *says*, compared by value
+/// throughout, and where it sits in a file is not part of that.
+struct LogEntry: Equatable {
+    var row: LogRow
+    var target: LogEditTarget?
+}
+
 /// Reads an evening: a Session Log, and the Combat Logs it points at, as one list of rows.
 ///
 /// The rules are ADR-0016's. File order throughout, no timestamp is ever compared, each
@@ -110,55 +119,72 @@ struct LogViewModel {
               workspace: Workspace,
               liveEncounterLines: [LogLine] = [],
               livePendingChanges: [Change] = []) -> [LogRow] {
-        let lines = (try? sessionReader.read(at: url)) ?? []
+        entries(sessionLogAt: url, workspace: workspace,
+                liveEncounterLines: liveEncounterLines,
+                livePendingChanges: livePendingChanges).map(\.row)
+    }
+
+    /// The evening as rows, each with the address of its Line when the DM may edit it.
+    func entries(sessionLogAt url: URL,
+                 workspace: Workspace,
+                 liveEncounterLines: [LogLine] = [],
+                 livePendingChanges: [Change] = []) -> [LogEntry] {
+        let addressed = (try? sessionReader.readAddressed(at: url)) ?? []
+        let lines = addressed.map(\.line)
         let liveIndex = Self.unclosedEncounterIndex(in: lines)
-        var rows: [LogRow] = []
+        var entries: [LogEntry] = []
         var currentMap: String?
         var hasSeenMap = false
 
-        for (index, line) in lines.enumerated() {
+        /// A row with nothing of the DM's to edit.
+        func append(_ rows: [LogRow]) { entries += rows.map { LogEntry(row: $0) } }
+        /// A row whose Line the DM may edit, addressed by its place in the file.
+        func append(_ row: LogRow, line fileIndex: Int) {
+            entries.append(LogEntry(row: row, target: .sessionLine(index: fileIndex)))
+        }
+
+        for (index, (fileIndex, line)) in addressed.enumerated() {
             // A Map change is inferred, never recorded. The first Line establishes the Map
             // rather than announcing it: a separator above the opening line would be a change
             // from nothing.
             if let map = line.map {
-                if hasSeenMap, currentMap != map { rows.append(.mapSeparator(path: map)) }
+                if hasSeenMap, currentMap != map { append([.mapSeparator(path: map)]) }
                 currentMap = map
                 hasSeenMap = true
             }
 
             switch line {
             case let .sessionStarted(at):
-                rows.append(.sessionStarted(at: at))
+                append([.sessionStarted(at: at)])
             case let .sessionEnded(at):
-                rows.append(.sessionEnded(at: at))
+                append([.sessionEnded(at: at)])
             case let .comment(text, _, _, at):
-                rows.append(.comment(text: text, at: at))
+                append(.comment(text: text, at: at), line: fileIndex)
             case let .pawnMoved(_, label, _, _, _, distance, at):
-                rows.append(.pawnMoved(label: label, distanceSquares: distance, at: at))
+                append([.pawnMoved(label: label, distanceSquares: distance, at: at)])
             case let .savingThrow(_, label, _, ability, roll, at):
-                rows.append(.savingThrow(label: label, ability: ability, roll: roll, at: at))
+                append([.savingThrow(label: label, ability: ability, roll: roll, at: at)])
             case let .abilityCheck(_, label, _, skill, roll, at):
-                rows.append(.abilityCheck(label: label, skill: skill, roll: roll, at: at))
+                append([.abilityCheck(label: label, skill: skill, roll: roll, at: at)])
             case let .encounterStarted(map, logFile, _):
                 // The live fight is the one pointer nothing closes: the Session Log falls
                 // silent for a fight's whole extent (ADR-0014), so a pointer with no close
                 // after it is the fight happening now.
                 let isLive = !liveEncounterLines.isEmpty && index == liveIndex
-                rows.append(contentsOf: encounterRows(map: map, logFile: logFile,
-                                                      workspace: workspace,
-                                                      liveLines: isLive ? liveEncounterLines : [],
-                                                      pending: isLive ? livePendingChanges : []))
+                append(encounterRows(map: map, logFile: logFile, workspace: workspace,
+                                     liveLines: isLive ? liveEncounterLines : [],
+                                     pending: isLive ? livePendingChanges : []))
             case .encounterEnded:
-                rows.append(.encounterEnded)
+                append([.encounterEnded])
             case let .characterChanged(numbers, _, _, _, at):
-                rows.append(.characterChanged(numbers, at: at))
+                append([.characterChanged(numbers, at: at)])
             case let .longRest(_, _, characters, at):
-                rows.append(.longRest(characters: characters, at: at))
+                append([.longRest(characters: characters, at: at)])
             case .unrecognised:
-                rows.append(.unreadableLine)
+                append([.unreadableLine])
             }
         }
-        return rows
+        return entries
     }
 
     /// The pointer no `encounterEnded` closes, if there is one.

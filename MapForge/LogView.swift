@@ -67,12 +67,21 @@ enum LogViewPolicy {
 /// Thin over `LogViewModel`: every ordering rule is decided there, and this draws the rows it
 /// is handed in the order it is handed them. See `docs/adr/0016-the-log-view-splices-it-does-not-merge.md`.
 struct LogView: View {
-    let rows: [LogRow]
+    let entries: [LogEntry]
     let hasWorkspace: Bool
     let hasSession: Bool
     /// What a "moved" Line's distance is read in. Lines store squares, so a switch re-reads
     /// the whole evening rather than only what is written after it.
     let unit: DistanceUnit
+    /// The DM changed or removed a Line (ADR-0038). Already confirmed when it is a removal.
+    var onEdit: (LogEditTarget, LineEdit) -> Void = { _, _ in }
+
+    private var rows: [LogRow] { entries.map(\.row) }
+
+    /// The row whose Edit popover is open, by position.
+    @State private var editing: Int?
+    /// The Line the DM asked to remove, awaiting the answer to `RemoveLinePrompt`.
+    @State private var removing: LogEditTarget?
 
     /// Whether the view is still following the newest Line.
     ///
@@ -133,8 +142,20 @@ struct LogView: View {
                 // built by hand so the indentation that carries the grouping is a property of
                 // the row rather than a shape this view has to walk.
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        LogRowView(row: row, unit: unit)
+                    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                        LogRowView(row: entry.row, unit: unit)
+                            .contentShape(Rectangle())
+                            .contextMenu { menu(for: entry, at: index) }
+                            .popover(isPresented: isEditing(index), arrowEdge: .trailing) {
+                                if let target = entry.target {
+                                    LineEditor(row: entry.row) { edit in
+                                        editing = nil
+                                        onEdit(target, edit)
+                                    } cancel: {
+                                        editing = nil
+                                    }
+                                }
+                            }
                             .id(index)
                             // Addressed by identifier because every `staticText` in this
                             // window publishes an empty `label` on this macOS — see
@@ -163,12 +184,42 @@ struct LogView: View {
                 isFollowing = LogViewPolicy.isFollowing(contentMaxY: contentMaxY,
                                                         viewportHeight: viewportHeight)
             }
+            .alert(RemoveLinePrompt.title, isPresented: isRemoving) {
+                Button("Remove", role: .destructive) {
+                    if let target = removing { onEdit(target, .remove) }
+                    removing = nil
+                }
+                Button("Cancel", role: .cancel) { removing = nil }
+            } message: {
+                Text(RemoveLinePrompt.message)
+            }
             .onAppear { scrollToBottom(proxy) }
             .onChange(of: rows.count) { _, _ in
                 guard isFollowing else { return }
                 scrollToBottom(proxy)
             }
         }
+    }
+
+    /// **Edit…** where the Line can take one, and **Remove** on every Line the DM may edit.
+    /// A row with no target has no menu at all — a heading or a boundary is structure.
+    @ViewBuilder
+    private func menu(for entry: LogEntry, at index: Int) -> some View {
+        if let target = entry.target {
+            if entry.row.canBeEdited {
+                Button("Edit…") { editing = index }
+            }
+            Button("Remove", role: .destructive) { removing = target }
+        }
+    }
+
+    private func isEditing(_ index: Int) -> Binding<Bool> {
+        Binding(get: { editing == index },
+                set: { if !$0, editing == index { editing = nil } })
+    }
+
+    private var isRemoving: Binding<Bool> {
+        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -277,5 +328,49 @@ struct LogRowView: View {
         case .sessionStarted, .sessionEnded, .encounterStarted, .encounterEnded: .secondary
         default: .primary
         }
+    }
+}
+
+/// The fields of one Line, for the DM to change (ADR-0038).
+///
+/// Shaped by what the Line is: a Comment is its text. Return saves, Escape cancels, and an
+/// empty text is refused — removing is the other menu item.
+struct LineEditor: View {
+    let row: LogRow
+    let save: (LineEdit) -> Void
+    let cancel: () -> Void
+
+    @State private var text: String
+
+    init(row: LogRow, save: @escaping (LineEdit) -> Void, cancel: @escaping () -> Void) {
+        self.row = row
+        self.save = save
+        self.cancel = cancel
+        switch row {
+        case let .comment(text, _): _text = State(initialValue: text)
+        default: _text = State(initialValue: "")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            TextField("", text: $text, axis: .vertical)
+                .lineLimit(1...6)
+                .frame(width: 280)
+                .onSubmit(commit)
+            HStack {
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: commit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!LineEditPolicy.canSave(text: text))
+            }
+        }
+        .padding(12)
+    }
+
+    private func commit() {
+        guard LineEditPolicy.canSave(text: text) else { return }
+        save(.text(text))
     }
 }

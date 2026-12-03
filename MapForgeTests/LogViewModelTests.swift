@@ -422,6 +422,34 @@ final class LogViewModelTests: XCTestCase {
                        "it sits at the foot of the fight")
     }
 
+    // MARK: Where an editable row's Line is
+
+    /// The address counts the file's lines, not the ones the reader kept: a line nothing can
+    /// decode still holds its place, or every Comment after it would name its neighbour.
+    func testACommentRowIsAddressedByItsLineInTheFileUnreadableLinesCounted() throws {
+        let at = Date(timeIntervalSince1970: 1_000)
+        let url = try writeSessionLog([
+            .sessionStarted(startedAt: at),
+            .comment(text: "Before", map: nil, pawnID: nil, at: at),
+        ])
+        let after = try SessionLogFile.encoder()
+            .encode(SessionLine.comment(text: "After", map: nil, pawnID: nil, at: at))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("not json\n".utf8) + after + Data([0x0A]))
+        try handle.close()
+
+        let entries = LogViewModel().entries(sessionLogAt: url, workspace: workspace)
+
+        let targets = entries.compactMap { entry -> LogEditTarget? in
+            guard case .comment = entry.row else { return nil }
+            return entry.target
+        }
+        XCTAssertEqual(targets, [.sessionLine(index: 1), .sessionLine(index: 3)])
+        XCTAssertNil(entries.first { if case .sessionStarted = $0.row { true } else { false } }?
+            .target, "the evening's boundary is not the DM's to edit")
+    }
+
     // MARK: The open Turn
 
     /// A running fight started by `EncounterControl`, with the goblin (rolled 18) first and
