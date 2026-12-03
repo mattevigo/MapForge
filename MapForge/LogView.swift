@@ -76,7 +76,7 @@ struct LogView: View {
     /// The DM changed or removed a Line (ADR-0038). Already confirmed when it is a removal.
     var onEdit: (LogEditTarget, LineEdit) -> Void = { _, _ in }
 
-    /// The row whose Edit popover is open, by position.
+    /// The row whose Change popover is open, by position.
     @State private var editing: Int?
     /// The Line the DM asked to remove, awaiting the answer to `RemoveLinePrompt`.
     @State private var removing: LogEditTarget?
@@ -199,13 +199,13 @@ struct LogView: View {
         }
     }
 
-    /// **Edit…** where the Line can take one, and **Remove** on every Line the DM may edit.
+    /// **Change…** where the Line can take one, and **Remove** on every Line the DM may edit.
     /// A row with no target has no menu at all — a heading or a boundary is structure.
     @ViewBuilder
     private func menu(for addressed: AddressedLogRow, at index: Int) -> some View {
         if let target = addressed.target {
             if addressed.row.canBeEdited {
-                Button("Edit…") { editing = index }
+                Button("Change…") { editing = index }
             }
             Button("Remove", role: .destructive) { removing = target }
         }

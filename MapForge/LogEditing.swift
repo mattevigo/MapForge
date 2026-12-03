@@ -89,7 +89,7 @@ extension SessionLine {
 
 /// What the Log View offers on a row whose Line the DM may edit (ADR-0038's table).
 ///
-/// Every addressed row can be removed; this says whether **Edit…** is offered too. Some Lines
+/// Every addressed row can be removed; this says whether **Change…** is offered too. Some Lines
 /// can only go: a movement's endpoints are where the Pawn stands, and a Character's numbers
 /// are set in the roster, not by rewriting the Line that once reported them.
 extension LogRow {
