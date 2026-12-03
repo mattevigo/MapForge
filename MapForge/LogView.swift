@@ -333,44 +333,89 @@ struct LogRowView: View {
 
 /// The fields of one Line, for the DM to change (ADR-0038).
 ///
-/// Shaped by what the Line is: a Comment is its text. Return saves, Escape cancels, and an
-/// empty text is refused — removing is the other menu item.
+/// Shaped by what the Line is: a Comment is its text; a Roll is its face, Modifier and
+/// Difficulty Class, never who rolled or what for. Return saves, Escape cancels, and an empty
+/// text is refused — removing is the other menu item.
 struct LineEditor: View {
     let row: LogRow
     let save: (LineEdit) -> Void
     let cancel: () -> Void
 
-    @State private var text: String
+    @State private var text = ""
+    @State private var d20: Int?
+    @State private var modifier = 0
+    @State private var difficultyClass: Int?
 
     init(row: LogRow, save: @escaping (LineEdit) -> Void, cancel: @escaping () -> Void) {
         self.row = row
         self.save = save
         self.cancel = cancel
         switch row {
-        case let .comment(text, _): _text = State(initialValue: text)
-        default: _text = State(initialValue: "")
+        case let .comment(text, _):
+            _text = State(initialValue: text)
+        case let .savingThrow(_, _, roll, _), let .abilityCheck(_, _, roll, _):
+            _d20 = State(initialValue: roll.d20)
+            _modifier = State(initialValue: roll.modifier)
+            _difficultyClass = State(initialValue: roll.difficultyClass)
+        default:
+            break
+        }
+    }
+
+    /// What Save would write, or nil while the fields cannot make one.
+    private var edit: LineEdit? {
+        switch row {
+        case .savingThrow, .abilityCheck:
+            d20.map { .roll(Roll(d20: $0, modifier: modifier, difficultyClass: difficultyClass)) }
+        default:
+            LineEditPolicy.canSave(text: text) ? .text(text) : nil
         }
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            TextField("", text: $text, axis: .vertical)
-                .lineLimit(1...6)
-                .frame(width: 280)
-                .onSubmit(commit)
+        VStack(alignment: .trailing, spacing: 10) {
+            fields
             HStack {
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
                 Button("Save", action: commit)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!LineEditPolicy.canSave(text: text))
+                    .disabled(edit == nil)
             }
         }
         .padding(12)
     }
 
+    @ViewBuilder
+    private var fields: some View {
+        switch row {
+        case .savingThrow, .abilityCheck:
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text("d20 roll:").padding(.top, 6)
+                    D20Faces(face: $d20)
+                }
+                HStack(spacing: 10) {
+                    Text("Modifier:")
+                    NumberField(value: modifier, identifier: "log-roll-modifier", width: 60,
+                                edited: { modifier = $0 ?? 0 }) { modifier = $0 ?? 0 }
+                    Spacer()
+                    Text("Difficulty Class:")
+                    NumberField(value: difficultyClass, identifier: "log-roll-difficulty-class",
+                                width: 60, edited: { difficultyClass = $0 }) { difficultyClass = $0 }
+                }
+            }
+            .frame(width: 440)
+        default:
+            TextField("", text: $text, axis: .vertical)
+                .lineLimit(1...6)
+                .frame(width: 280)
+                .onSubmit(commit)
+        }
+    }
+
     private func commit() {
-        guard LineEditPolicy.canSave(text: text) else { return }
-        save(.text(text))
+        guard let edit else { return }
+        save(edit)
     }
 }

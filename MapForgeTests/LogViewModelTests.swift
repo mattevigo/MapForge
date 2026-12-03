@@ -450,6 +450,35 @@ final class LogViewModelTests: XCTestCase {
             .target, "the evening's boundary is not the DM's to edit")
     }
 
+    /// Every record the DM may remove is addressed; the evening's boundaries never are.
+    func testTheSessionsRecordsAreAddressedAndItsBoundariesAreNot() throws {
+        let at = Date(timeIntervalSince1970: 1_000)
+        let roll = Roll(d20: 10, modifier: 0)
+        let numbers = CharacterNumbersMoved(characterID: UUID(), name: "Durga",
+                                            currentHP: Moved(from: 12, to: 19))
+        let url = try writeSessionLog([
+            .sessionStarted(startedAt: at),                                                    // 0
+            .pawnMoved(pawnID: UUID(), label: "Grog", map: "dungeon.png",
+                       from: MapPoint(x: 0, y: 0), to: MapPoint(x: 1, y: 0),
+                       distanceSquares: 1, at: at),                                            // 1
+            .savingThrow(pawnID: UUID(), label: "Grog", map: "dungeon.png",
+                         ability: .dexterity, roll: roll, at: at),                             // 2
+            .abilityCheck(pawnID: UUID(), label: "Grog", map: "dungeon.png",
+                          skill: .stealth, roll: roll, at: at),                                // 3
+            .characterChanged(numbers, pawnID: UUID(), label: "Durga", map: "dungeon.png",
+                              at: at),                                                         // 4
+            .longRest(partyID: UUID(), partyName: "Eroi", characters: [numbers], at: at),      // 5
+            .encounterStarted(map: "dungeon.png", logFile: "missing.jsonl", at: at),           // 6
+            .encounterEnded(map: "dungeon.png", at: at),                                       // 7
+            .sessionEnded(endedAt: at),                                                        // 8
+        ])
+
+        let addressed = LogViewModel().entries(sessionLogAt: url, workspace: workspace)
+            .compactMap(\.target)
+
+        XCTAssertEqual(addressed, [1, 2, 3, 4, 5].map { .sessionLine(index: $0) })
+    }
+
     // MARK: The open Turn
 
     /// A running fight started by `EncounterControl`, with the goblin (rolled 18) first and

@@ -161,11 +161,11 @@ struct LogViewModel {
             case let .comment(text, _, _, at):
                 append(.comment(text: text, at: at), line: fileIndex)
             case let .pawnMoved(_, label, _, _, _, distance, at):
-                append([.pawnMoved(label: label, distanceSquares: distance, at: at)])
+                append(.pawnMoved(label: label, distanceSquares: distance, at: at), line: fileIndex)
             case let .savingThrow(_, label, _, ability, roll, at):
-                append([.savingThrow(label: label, ability: ability, roll: roll, at: at)])
+                append(.savingThrow(label: label, ability: ability, roll: roll, at: at), line: fileIndex)
             case let .abilityCheck(_, label, _, skill, roll, at):
-                append([.abilityCheck(label: label, skill: skill, roll: roll, at: at)])
+                append(.abilityCheck(label: label, skill: skill, roll: roll, at: at), line: fileIndex)
             case let .encounterStarted(map, logFile, _):
                 // The live fight is the one pointer nothing closes: the Session Log falls
                 // silent for a fight's whole extent (ADR-0014), so a pointer with no close
@@ -177,9 +177,9 @@ struct LogViewModel {
             case .encounterEnded:
                 append([.encounterEnded])
             case let .characterChanged(numbers, _, _, _, at):
-                append([.characterChanged(numbers, at: at)])
+                append(.characterChanged(numbers, at: at), line: fileIndex)
             case let .longRest(_, _, characters, at):
-                append([.longRest(characters: characters, at: at)])
+                append(.longRest(characters: characters, at: at), line: fileIndex)
             case .unrecognised:
                 append([.unreadableLine])
             }

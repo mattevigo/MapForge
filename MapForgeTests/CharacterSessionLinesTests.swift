@@ -282,4 +282,38 @@ final class CharacterSessionLinesTests: XCTestCase {
                        [.hpChanged(combatantID: inTheCellar.id, from: 12, to: 48)], "precondition")
         XCTAssertEqual(try characterLines(app), [])
     }
+
+    // MARK: Removing a record from the Log View (ADR-0038)
+
+    private func index(in app: AppState, where matches: (SessionLine) -> Bool) throws -> Int {
+        try XCTUnwrap(SessionLogReader().readAddressed(at: XCTUnwrap(app.sessionLogURL))
+            .first { matches($0.line) }?.index)
+    }
+
+    /// The Session Log is a record; a Character's numbers are set in the roster.
+    func testRemovingACharacterChangeFromTheLogLeavesHerNumbersAsTheyAre() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("street", in: app)
+        let pawn = try stamp(durga, in: app)
+        app.editStatBlock(for: pawn.id) { $0.currentHP = 19 }
+        let index = try index(in: app) { if case .characterChanged = $0 { true } else { false } }
+
+        app.editLog(.sessionLine(index: index), .remove)
+
+        XCTAssertEqual(try characterLines(app), [])
+        XCTAssertEqual(app.character(id: durga.id)?.sharedNumbers.currentHP, 19)
+    }
+
+    /// A Long Rest removed from the Log was still taken.
+    func testRemovingALongRestFromTheLogDoesNotUnRestAnyone() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        XCTAssertNotNil(app.takeLongRest())
+        let rested = app.character(id: durga.id)?.sharedNumbers
+        let index = try index(in: app) { if case .longRest = $0 { true } else { false } }
+
+        app.editLog(.sessionLine(index: index), .remove)
+
+        XCTAssertEqual(try characterLines(app), [])
+        XCTAssertEqual(app.character(id: durga.id)?.sharedNumbers, rested)
+    }
 }

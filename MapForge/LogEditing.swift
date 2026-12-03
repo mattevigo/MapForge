@@ -16,6 +16,8 @@ enum LineEdit: Equatable {
     case remove
     /// A Comment's or a note's new text.
     case text(String)
+    /// A Roll's face, Modifier and Difficulty Class. Who rolled, and what for, stay.
+    case roll(Roll)
 }
 
 /// A Line that cannot take the edit asked of it: the file moved under the Log View, or the
@@ -46,6 +48,10 @@ extension SessionLine {
         switch (self, edit) {
         case let (.comment(_, map, pawnID, at), .text(text)):
             .comment(text: text, map: map, pawnID: pawnID, at: at)
+        case let (.savingThrow(pawnID, label, map, ability, _, at), .roll(roll)):
+            .savingThrow(pawnID: pawnID, label: label, map: map, ability: ability, roll: roll, at: at)
+        case let (.abilityCheck(pawnID, label, map, skill, _, at), .roll(roll)):
+            .abilityCheck(pawnID: pawnID, label: label, map: map, skill: skill, roll: roll, at: at)
         default:
             nil
         }
@@ -60,7 +66,7 @@ extension SessionLine {
 extension LogRow {
     var canBeEdited: Bool {
         switch self {
-        case .comment: true
+        case .comment, .savingThrow, .abilityCheck: true
         default: false
         }
     }

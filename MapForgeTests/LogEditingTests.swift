@@ -169,4 +169,78 @@ final class LogEditingTests: XCTestCase {
         XCTAssertTrue(LogRow.comment(text: "x", at: Date()).canBeEdited)
         XCTAssertFalse(LogRow.sessionStarted(at: Date()).canBeEdited)
     }
+
+    // MARK: A Roll outside a fight
+
+    /// The index of the first Line of the running Session for which `matches` holds.
+    private func index(in state: AppState, where matches: (SessionLine) -> Bool) throws -> Int {
+        try XCTUnwrap(SessionLogReader().readAddressed(at: XCTUnwrap(state.sessionLogURL))
+            .first { matches($0.line) }?.index)
+    }
+
+    private let grog = Pawn(at: MapPoint(x: 100, y: 100), label: "Grog",
+                            colorHex: "#C81E1E", brightSquares: 6, kind: .player)
+
+    func testChangingARollRewritesItsFaceModifierAndDCAndKeepsWhoAndWhen() throws {
+        let state = makeAppState()
+        state.startSession()
+        state.recordSessionRoll(pawn: grog, ability: .dexterity,
+                                roll: Roll(d20: 3, modifier: 1, difficultyClass: 15))
+        let index = try index(in: state) { if case .savingThrow = $0 { true } else { false } }
+        guard case let .savingThrow(pawnID, label, map, ability, _, at) =
+                try sessionLines(state)[index] else { return XCTFail("precondition") }
+
+        let corrected = Roll(d20: 13, modifier: 2, difficultyClass: 12)
+        state.editLog(.sessionLine(index: index), .roll(corrected))
+
+        XCTAssertEqual(try sessionLines(state)[index],
+                       .savingThrow(pawnID: pawnID, label: label, map: map,
+                                    ability: ability, roll: corrected, at: at))
+    }
+
+    /// The DC is optional when recorded (ADR-0017), so it can be taken away again.
+    func testARollsDifficultyClassCanBeCleared() throws {
+        let state = makeAppState()
+        state.startSession()
+        state.recordSessionRoll(pawn: grog, skill: .stealth,
+                                roll: Roll(d20: 11, modifier: 4, difficultyClass: 15))
+        let index = try index(in: state) { if case .abilityCheck = $0 { true } else { false } }
+
+        state.editLog(.sessionLine(index: index), .roll(Roll(d20: 11, modifier: 4)))
+
+        guard case let .abilityCheck(_, _, _, skill, roll, _) = try sessionLines(state)[index] else {
+            return XCTFail("still an ability check")
+        }
+        XCTAssertEqual(skill, .stealth)
+        XCTAssertNil(roll.difficultyClass)
+    }
+
+    // MARK: Records that can only be removed
+
+    func testRemovingAMovementDeletesThatLineAndLeavesThePawnWhereItStands() throws {
+        let state = makeAppState()
+        state.fog.pawns = [grog]
+        state.startSession()
+        state.addComment("Before")
+        state.movePawn(id: grog.id, to: MapPoint(x: 250, y: 100))
+        state.commitPawnMove(id: grog.id, from: MapPoint(x: 100, y: 100))
+        state.addComment("After")
+        let url = try XCTUnwrap(state.sessionLogURL)
+        let index = try index(in: state) { if case .pawnMoved = $0 { true } else { false } }
+        var expected = try rawLines(url)
+        expected.remove(at: index)
+
+        state.editLog(.sessionLine(index: index), .remove)
+
+        XCTAssertEqual(try rawLines(url), expected)
+        XCTAssertEqual(state.fog.pawns.first?.at, MapPoint(x: 250, y: 100))
+    }
+
+    func testOnlyARollOffersEditAmongTheRecordsThatCanOnlyBeRemoved() {
+        let roll = Roll(d20: 10, modifier: 0)
+        XCTAssertTrue(LogRow.savingThrow(label: "G", ability: .strength, roll: roll, at: Date()).canBeEdited)
+        XCTAssertTrue(LogRow.abilityCheck(label: "G", skill: .stealth, roll: roll, at: Date()).canBeEdited)
+        XCTAssertFalse(LogRow.pawnMoved(label: "G", distanceSquares: 1, at: Date()).canBeEdited)
+        XCTAssertFalse(LogRow.longRest(characters: [], at: Date()).canBeEdited)
+    }
 }
