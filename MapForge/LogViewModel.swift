@@ -171,9 +171,9 @@ struct LogViewModel {
                 // silent for a fight's whole extent (ADR-0014), so a pointer with no close
                 // after it is the fight happening now.
                 let isLive = !liveEncounterLines.isEmpty && index == liveIndex
-                append(encounterRows(map: map, logFile: logFile, workspace: workspace,
-                                     liveLines: isLive ? liveEncounterLines : [],
-                                     pending: isLive ? livePendingChanges : []))
+                entries += encounterRows(map: map, logFile: logFile, workspace: workspace,
+                                         liveLines: isLive ? liveEncounterLines : [],
+                                         pending: isLive ? livePendingChanges : [])
             case .encounterEnded:
                 append([.encounterEnded])
             case let .characterChanged(numbers, _, _, _, at):
@@ -207,27 +207,38 @@ struct LogViewModel {
 
     /// One fight: its pointer row, then its Turns, then whatever closes it.
     private func encounterRows(map: String?, logFile: String, workspace: Workspace,
-                               liveLines: [LogLine], pending: [Change]) -> [LogRow] {
+                               liveLines: [LogLine], pending: [Change]) -> [LogEntry] {
+        let logURL = SessionMapPath.resolve(map, in: workspace)
+            .map { StatsStore.combatDirectory(forMapAt: $0).appendingPathComponent(logFile) }
+
         // A live fight is read from memory: its last Turn may not be on disk yet, and the
-        // Encounter is the authority on a fight still running.
+        // Encounter is the authority on a fight still running. Its rows are addressed by
+        // where each line sits in the file, which only means something while the file and
+        // the fight agree line for line; when they do not, nothing is offered for editing.
         if !liveLines.isEmpty {
-            return [.encounterStarted(map: map, isLive: true)]
-                + Self.combatRows(liveLines)
-                + Self.liveTurnRows(liveLines, pending: pending)
+            let onDisk = logURL.flatMap { try? combatReader.readAddressed(at: $0) }
+            let agrees = onDisk.map { disk in
+                disk.count == liveLines.count
+                    && zip(disk, liveLines).allSatisfy { $0.line.isSameOnDisk(as: $1) }
+            } ?? false
+            return [LogEntry(row: .encounterStarted(map: map, isLive: true))]
+                + Self.combatEntries(liveLines,
+                                     addresses: agrees ? onDisk?.map(\.index) : nil,
+                                     logFile: logURL)
+                + Self.liveTurnRows(liveLines, pending: pending).map { LogEntry(row: $0) }
         }
-        guard let mapURL = SessionMapPath.resolve(map, in: workspace) else {
-            return [.encounterUnreadable(map: map, logFile: logFile)]
-        }
-        let logURL = StatsStore.combatDirectory(forMapAt: mapURL).appendingPathComponent(logFile)
         // Missing or unparseable is unreadable; **empty is not**. A fight the DM stopped
         // before anyone took a Turn wrote a real file with nothing in it, and reporting that
         // as an error would be the silent drop this view exists to avoid, wearing a warning's
         // clothes.
-        guard fileManager.fileExists(atPath: logURL.path),
-              let lines = try? combatReader.read(at: logURL) else {
-            return [.encounterUnreadable(map: map, logFile: logFile)]
+        guard let logURL,
+              fileManager.fileExists(atPath: logURL.path),
+              let addressed = try? combatReader.readAddressed(at: logURL) else {
+            return [LogEntry(row: .encounterUnreadable(map: map, logFile: logFile))]
         }
-        return [.encounterStarted(map: map, isLive: false)] + Self.combatRows(lines)
+        return [LogEntry(row: .encounterStarted(map: map, isLive: false))]
+            + Self.combatEntries(addressed.map(\.line), addresses: addressed.map(\.index),
+                                 logFile: logURL)
     }
 
     /// Whose Turn it is, for a fight still running, and what has happened in it so far.
@@ -248,49 +259,69 @@ struct LogViewModel {
     /// A Combat Log as rows: Rounds grouping Turns, Turns grouping Changes, Corrections drawn
     /// beneath the Turn they name.
     static func combatRows(_ lines: [LogLine]) -> [LogRow] {
+        combatEntries(lines, addresses: nil, logFile: nil).map(\.row)
+    }
+
+    /// The same rows, each Change the DM may edit addressed by `addresses[i]` — line *i*'s
+    /// place in the file at `logFile` — and its place in that line. Nothing is addressed
+    /// without both.
+    static func combatEntries(_ lines: [LogLine], addresses: [Int]?,
+                              logFile: URL?) -> [LogEntry] {
         let names = CombatantNames(lines)
+
+        func entries(_ changes: [Change], line: Int,
+                     as row: (Change, String) -> LogRow) -> [LogEntry] {
+            changes.enumerated().map { offset, change in
+                var target: LogEditTarget?
+                if let address = addresses?[line], let logFile, change.canBeRemoved {
+                    target = .combatChange(logFile: logFile, line: address, change: offset)
+                }
+                return LogEntry(row: row(change, names.name(of: change.combatantID)),
+                                target: target)
+            }
+        }
 
         // Gathered first so a Correction can be drawn under its Turn in one pass. Keyed as the
         // fold keys them, so the two agree about what a Correction targets.
-        var corrections: [TurnKey: [(round: Int, changes: [Change])]] = [:]
-        for case let .correction(round, combatantID, changes, _) in lines {
+        var corrections: [TurnKey: [(round: Int, line: Int, changes: [Change])]] = [:]
+        for case let (line, .correction(round, combatantID, changes, _)) in lines.enumerated() {
             corrections[TurnKey(round: round, combatantID: combatantID), default: []]
-                .append((round, changes))
+                .append((round, line, changes))
         }
 
-        var rows: [LogRow] = []
+        var rows: [LogEntry] = []
         var round: Int?
         var targeted: Set<TurnKey> = []
 
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             switch line {
             case .encounterStarted:
                 continue
             case let .turn(turnRound, combatantID, changes, _):
                 if round != turnRound {
-                    rows.append(.roundHeading(round: turnRound))
+                    rows.append(LogEntry(row: .roundHeading(round: turnRound)))
                     round = turnRound
                 }
                 let name = names.name(of: combatantID)
                 // An empty Turn still appears: a run of them is the answer to "when did the
                 // ogre stop doing anything", and hiding them makes the Round's count wrong.
-                rows.append(.turn(combatantName: name))
-                rows.append(contentsOf: changes.map { .change($0, combatantName: names.name(of: $0.combatantID)) })
+                rows.append(LogEntry(row: .turn(combatantName: name)))
+                rows += entries(changes, line: index) { .change($0, combatantName: $1) }
 
                 let key = TurnKey(round: turnRound, combatantID: combatantID)
                 for correction in corrections[key] ?? [] {
-                    rows.append(.correction(targetRound: correction.round,
-                                            targetCombatantName: name))
-                    rows.append(contentsOf: correction.changes.map {
-                        .correctionChange($0, combatantName: names.name(of: $0.combatantID))
-                    })
+                    rows.append(LogEntry(row: .correction(targetRound: correction.round,
+                                                          targetCombatantName: name)))
+                    rows += entries(correction.changes, line: correction.line) {
+                        .correctionChange($0, combatantName: $1)
+                    }
                 }
                 targeted.insert(key)
             case let .correction(round, combatantID, _, _):
                 // Drawn where the file put it only when its Turn never arrives. A Correction
                 // whose Turn exists was already drawn beneath it.
                 if !targeted.contains(TurnKey(round: round, combatantID: combatantID)) {
-                    rows.append(.orphanCorrection(targetRound: round))
+                    rows.append(LogEntry(row: .orphanCorrection(targetRound: round)))
                 }
             case .encounterEnded:
                 continue

@@ -333,42 +333,93 @@ struct LogRowView: View {
 
 /// The fields of one Line, for the DM to change (ADR-0038).
 ///
-/// Shaped by what the Line is: a Comment is its text; a Roll is its face, Modifier and
-/// Difficulty Class, never who rolled or what for. Return saves, Escape cancels, and an empty
-/// text is refused — removing is the other menu item.
+/// Shaped by what the Line is: a Comment or a note is its text; a Roll is its face, Modifier
+/// and Difficulty Class, never who rolled or what for; a value Change is its new value, a
+/// Condition Change its Condition, a concentration Change whether it began. Return saves,
+/// Escape cancels, and an empty text is refused — removing is the other menu item.
 struct LineEditor: View {
     let row: LogRow
     let save: (LineEdit) -> Void
     let cancel: () -> Void
 
+    /// What the fields are, from what the Line is.
+    private enum Form {
+        case text
+        case roll
+        /// A number; `optional` when the value may be blank, as hit points may.
+        case number(optional: Bool)
+        case condition
+        case flag
+    }
+
+    private let form: Form
     @State private var text = ""
     @State private var d20: Int?
     @State private var modifier = 0
     @State private var difficultyClass: Int?
+    @State private var number: Int?
+    @State private var condition = Condition.blinded
+    @State private var flag = false
 
     init(row: LogRow, save: @escaping (LineEdit) -> Void, cancel: @escaping () -> Void) {
         self.row = row
         self.save = save
         self.cancel = cancel
+        var roll: Roll?
         switch row {
         case let .comment(text, _):
+            form = .text
             _text = State(initialValue: text)
-        case let .savingThrow(_, _, roll, _), let .abilityCheck(_, _, roll, _):
+        case let .savingThrow(_, _, value, _), let .abilityCheck(_, _, value, _):
+            form = .roll
+            roll = value
+        case let .change(change, _), let .correctionChange(change, _):
+            switch change {
+            case let .noteAdded(_, text):
+                form = .text
+                _text = State(initialValue: text)
+            case let .savingThrow(_, _, _, value), let .abilityCheck(_, _, _, value):
+                form = .roll
+                roll = value
+            case let .hpChanged(_, _, to), let .maxHPChanged(_, _, to):
+                form = .number(optional: true)
+                _number = State(initialValue: to)
+            case let .tempHPChanged(_, _, to), let .acChanged(_, _, to),
+                 let .exhaustionChanged(_, _, to):
+                form = .number(optional: false)
+                _number = State(initialValue: to)
+            case let .conditionAdded(_, value), let .conditionRemoved(_, value):
+                form = .condition
+                _condition = State(initialValue: value)
+            case let .concentrationChanged(_, value):
+                form = .flag
+                _flag = State(initialValue: value)
+            default:
+                form = .text
+            }
+        default:
+            form = .text
+        }
+        if let roll {
             _d20 = State(initialValue: roll.d20)
             _modifier = State(initialValue: roll.modifier)
             _difficultyClass = State(initialValue: roll.difficultyClass)
-        default:
-            break
         }
     }
 
     /// What Save would write, or nil while the fields cannot make one.
     private var edit: LineEdit? {
-        switch row {
-        case .savingThrow, .abilityCheck:
-            d20.map { .roll(Roll(d20: $0, modifier: modifier, difficultyClass: difficultyClass)) }
-        default:
+        switch form {
+        case .text:
             LineEditPolicy.canSave(text: text) ? .text(text) : nil
+        case .roll:
+            d20.map { .roll(Roll(d20: $0, modifier: modifier, difficultyClass: difficultyClass)) }
+        case let .number(optional):
+            optional || number != nil ? .number(number) : nil
+        case .condition:
+            .condition(condition)
+        case .flag:
+            .flag(flag)
         }
     }
 
@@ -388,8 +439,8 @@ struct LineEditor: View {
 
     @ViewBuilder
     private var fields: some View {
-        switch row {
-        case .savingThrow, .abilityCheck:
+        switch form {
+        case .roll:
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     Text("d20 roll:").padding(.top, 6)
@@ -406,7 +457,18 @@ struct LineEditor: View {
                 }
             }
             .frame(width: 440)
-        default:
+        case .number:
+            NumberField(value: number, identifier: "log-change-value", width: 60,
+                        submitted: commit, edited: { number = $0 }) { number = $0 }
+        case .condition:
+            Picker("", selection: $condition) {
+                ForEach(Condition.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 200)
+        case .flag:
+            Toggle("Concentrating", isOn: $flag)
+        case .text:
             TextField("", text: $text, axis: .vertical)
                 .lineLimit(1...6)
                 .frame(width: 280)

@@ -479,6 +479,40 @@ final class LogViewModelTests: XCTestCase {
         XCTAssertEqual(addressed, [1, 2, 3, 4, 5].map { .sessionLine(index: $0) })
     }
 
+    /// The fight's shape is neither changed nor removed; a movement can only be removed.
+    func testAFightsStructureIsNotAddressedAndAMovementIsRemoveOnly() {
+        let grix = UUID()
+        let moved = Change.moved(combatantID: grix, from: MapPoint(x: 0, y: 0),
+                                 to: MapPoint(x: 1, y: 0), distanceSquares: 1)
+        let hit = Change.hpChanged(combatantID: grix, from: 9, to: 4)
+        let structure: [Change] = [
+            .orderChanged(order: [grix]),
+            .initiativeChanged(combatantID: grix, from: 10, to: 12),
+            .initiativeBonusChanged(combatantID: grix, from: 0, to: 1),
+            .combatantRemoved(combatantID: grix),
+            .combatantJoined(combatantID: grix, name: "Grix", kind: .creature,
+                             initiative: 12, block: StatBlock()),
+        ]
+        let lines: [LogLine] = [
+            .encounterStarted(startedAt: Date(), order: [grix],
+                              combatants: [combatant("Grix", id: grix)]),
+            .turn(round: 1, combatantID: grix, changes: structure + [moved, hit], endedAt: Date()),
+        ]
+        let file = directory.appendingPathComponent("fight.jsonl")
+
+        let entries = LogViewModel.combatEntries(lines, addresses: [0, 1], logFile: file)
+
+        let addressed = entries.compactMap { entry -> Change? in
+            guard entry.target != nil, case let .change(change, _) = entry.row else { return nil }
+            return change
+        }
+        XCTAssertEqual(addressed, [moved, hit])
+        XCTAssertEqual(entries.first { $0.row == .change(hit, combatantName: "Grix") }?.target,
+                       .combatChange(logFile: file, line: 1, change: 6))
+        XCTAssertFalse(LogRow.change(moved, combatantName: "Grix").canBeEdited)
+        XCTAssertTrue(LogRow.change(hit, combatantName: "Grix").canBeEdited)
+    }
+
     // MARK: The open Turn
 
     /// A running fight started by `EncounterControl`, with the goblin (rolled 18) first and

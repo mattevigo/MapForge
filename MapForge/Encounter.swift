@@ -77,6 +77,9 @@ struct Encounter: Equatable {
     }
 
     fileprivate mutating func append(_ line: LogLine) { lines.append(line) }
+    fileprivate mutating func replaceLine(at index: Int, with line: LogLine?) {
+        if let line { lines[index] = line } else { lines.remove(at: index) }
+    }
     fileprivate mutating func buffer(_ change: Change) { pendingChanges.append(change) }
     fileprivate mutating func clearBuffer() { pendingChanges = [] }
     fileprivate mutating func setCorrectionTarget(_ target: TurnRef?) {
@@ -143,6 +146,19 @@ enum EncounterControl {
         }
         guard let active = encounter.activeCombatantID else { return [] }
         return [endTurn(of: active, in: &encounter, at: date)]
+    }
+
+    /// Puts the DM's edit of a written line into the fight (ADR-0038): `line` replaces the
+    /// one at `index`, or nil removes it. The fight is re-folded from what the Log now says —
+    /// nothing is added up. Refused, changing nothing, when `original` is not the line there:
+    /// the file and the fight in memory no longer agree about what is being edited.
+    @discardableResult
+    static func replaceLine(at index: Int, original: LogLine, with line: LogLine?,
+                            in encounter: inout Encounter) -> Bool {
+        guard encounter.lines.indices.contains(index),
+              encounter.lines[index].isSameOnDisk(as: original) else { return false }
+        encounter.replaceLine(at: index, with: line)
+        return true
     }
 
     /// Walks the correction cursor back one ended Turn.

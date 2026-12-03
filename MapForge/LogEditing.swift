@@ -8,6 +8,8 @@ import Foundation
 enum LogEditTarget: Equatable {
     /// A Line of the running Session's Log.
     case sessionLine(index: Int)
+    /// One Change inside a Turn's or a Correction's line of the Combat Log at `logFile`.
+    case combatChange(logFile: URL, line: Int, change: Int)
 }
 
 /// What the DM did to a Line.
@@ -18,6 +20,14 @@ enum LineEdit: Equatable {
     case text(String)
     /// A Roll's face, Modifier and Difficulty Class. Who rolled, and what for, stay.
     case roll(Roll)
+    /// A value Change's *after* — hit points, temporary or maximum hit points, armour class,
+    /// exhaustion. Its *before* stays as written, and so does every later Change's
+    /// (ADR-0038: an edit touches only the Line the DM edited).
+    case number(Int?)
+    /// Which Condition a Condition Change applied or removed.
+    case condition(Condition)
+    /// Whether a concentration Change began or ended concentration.
+    case flag(Bool)
 }
 
 /// A Line that cannot take the edit asked of it: the file moved under the Log View, or the
@@ -67,8 +77,131 @@ extension LogRow {
     var canBeEdited: Bool {
         switch self {
         case .comment, .savingThrow, .abilityCheck: true
+        case let .change(change, _), let .correctionChange(change, _): change.canBeEdited
         default: false
         }
+    }
+}
+
+/// Which Changes in a Combat Log the DM may edit (ADR-0038's table).
+///
+/// The fight's shape — who joined, who was Benched, the Order, Initiative — is neither
+/// changed nor removed: a join removed would leave Turns naming a Combatant the Log never
+/// introduced. A movement can go but not change, because the Pawn stands where it stands.
+extension Change {
+    var canBeEdited: Bool {
+        switch self {
+        case .hpChanged, .tempHPChanged, .maxHPChanged, .acChanged, .exhaustionChanged,
+             .conditionAdded, .conditionRemoved, .concentrationChanged, .noteAdded,
+             .savingThrow, .abilityCheck:
+            true
+        case .moved, .initiativeChanged, .initiativeBonusChanged, .orderChanged,
+             .combatantJoined, .combatantRemoved, .unrecognised:
+            false
+        }
+    }
+
+    var canBeRemoved: Bool {
+        if case .moved = self { return true }
+        return canBeEdited
+    }
+
+    /// This Change with `edit` applied, or nil when the edit does not fit it. Only the
+    /// *after* moves; the *before* is what was written and stays so.
+    func applying(_ edit: LineEdit) -> Change? {
+        switch (self, edit) {
+        case let (.hpChanged(id, from, _), .number(to)):
+            .hpChanged(combatantID: id, from: from, to: to)
+        case let (.maxHPChanged(id, from, _), .number(to)):
+            .maxHPChanged(combatantID: id, from: from, to: to)
+        case let (.tempHPChanged(id, from, _), .number(to?)):
+            .tempHPChanged(combatantID: id, from: from, to: to)
+        case let (.acChanged(id, from, _), .number(to?)):
+            .acChanged(combatantID: id, from: from, to: to)
+        case let (.exhaustionChanged(id, from, _), .number(to?)) where (0...6).contains(to):
+            .exhaustionChanged(combatantID: id, from: from, to: to)
+        case let (.conditionAdded(id, _), .condition(condition)):
+            .conditionAdded(combatantID: id, condition: condition)
+        case let (.conditionRemoved(id, _), .condition(condition)):
+            .conditionRemoved(combatantID: id, condition: condition)
+        case let (.concentrationChanged(id, _), .flag(isConcentrating)):
+            .concentrationChanged(combatantID: id, isConcentrating: isConcentrating)
+        case let (.noteAdded(id, _), .text(text)):
+            .noteAdded(combatantID: id, text: text)
+        case let (.savingThrow(id, name, ability, _), .roll(roll)):
+            .savingThrow(combatantID: id, name: name, ability: ability, roll: roll)
+        case let (.abilityCheck(id, name, skill, _), .roll(roll)):
+            .abilityCheck(combatantID: id, name: name, skill: skill, roll: roll)
+        default:
+            nil
+        }
+    }
+}
+
+extension LogLine {
+    /// This line with its `index`th Change edited or removed, or `.some(nil)` when the line
+    /// itself goes: a Correction left with no Changes corrects nothing. A Turn left with none
+    /// stays — it is still a Turn that happened, and hiding it would miscount the Round.
+    func editingChange(at index: Int, _ edit: LineEdit) throws -> LogLine? {
+        switch self {
+        case let .turn(round, combatantID, changes, endedAt):
+            return .turn(round: round, combatantID: combatantID,
+                         changes: try Self.edited(changes, at: index, edit), endedAt: endedAt)
+        case let .correction(round, combatantID, changes, recordedAt):
+            let remaining = try Self.edited(changes, at: index, edit)
+            guard !remaining.isEmpty else { return nil }
+            return .correction(targetRound: round, targetCombatantID: combatantID,
+                               changes: remaining, recordedAt: recordedAt)
+        case .encounterStarted, .encounterEnded:
+            throw LineEditRefused()
+        }
+    }
+
+    private static func edited(_ changes: [Change], at index: Int,
+                               _ edit: LineEdit) throws -> [Change] {
+        guard changes.indices.contains(index) else { throw LineEditRefused() }
+        var changes = changes
+        if edit == .remove {
+            guard changes[index].canBeRemoved else { throw LineEditRefused() }
+            changes.remove(at: index)
+        } else {
+            guard changes[index].canBeEdited,
+                  let edited = changes[index].applying(edit) else { throw LineEditRefused() }
+            changes[index] = edited
+        }
+        return changes
+    }
+}
+
+/// Applies a `LineEdit` to one Change of a Combat Log's lines.
+enum CombatLogEditing {
+    /// What an edit did to the Log, for the `Encounter` holding the same fight in memory.
+    struct Applied {
+        /// The edited line's place among the lines a reader *decodes* — the index it has in
+        /// `Encounter.lines`, which never held the lines no reader could decode.
+        var decodedIndex: Int
+        /// The line as it was, to check the `Encounter` agrees before it is changed.
+        var original: LogLine
+        /// The line as it is now, or nil when it is gone.
+        var edited: LogLine?
+    }
+
+    @discardableResult
+    static func apply(_ edit: LineEdit, toChange change: Int, ofLineAt index: Int,
+                      in lines: inout [Data]) throws -> Applied {
+        guard lines.indices.contains(index) else { throw LineEditRefused() }
+        let decoder = CombatLogFile.decoder()
+        let decodedIndex = lines[..<index]
+            .filter { (try? decoder.decode(LogLine.self, from: $0)) != nil }
+            .count
+        let original = try decoder.decode(LogLine.self, from: lines[index])
+        let edited = try original.editingChange(at: change, edit)
+        if let edited {
+            lines[index] = try CombatLogFile.encoder().encode(edited)
+        } else {
+            lines.remove(at: index)
+        }
+        return Applied(decodedIndex: decodedIndex, original: original, edited: edited)
     }
 }
 

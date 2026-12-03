@@ -593,6 +593,47 @@ extension AppState {
         }
     }
 
+    // MARK: The DM's edits
+
+    /// Changes or removes one Change of a Combat Log (ADR-0038).
+    ///
+    /// A fight still running follows: the edit goes into the `Encounter` as well as its file,
+    /// the fight re-folds with nothing added up, and `encounter`'s didSet hands a Player's
+    /// new numbers to their Character. Any other fight — paused, or stopped — changes on disk
+    /// only. A paused one picks the edit up when it resumes, where its Players are brought to
+    /// their Characters' numbers (ADR-0037); a stopped one is history, and what came after it
+    /// is the truth now.
+    func editCombatLog(at url: URL, line: Int, change: Int, _ edit: LineEdit) {
+        guard let logWriter, var live = encounter, Self.sameFile(logWriter.url, url) else {
+            try? JSONLines.rewrite(url) {
+                try CombatLogEditing.apply(edit, toChange: change, ofLineAt: line, in: &$0)
+            }
+            return
+        }
+        try? logWriter.rewrite { lines in
+            // Checked against the fight before the file is touched: if the two disagree
+            // about the line, the edit is refused and the file is written back unchanged.
+            var edited = lines
+            let applied = try CombatLogEditing.apply(edit, toChange: change, ofLineAt: line,
+                                                     in: &edited)
+            guard EncounterControl.replaceLine(at: applied.decodedIndex,
+                                               original: applied.original,
+                                               with: applied.edited, in: &live) else {
+                throw LineEditRefused()
+            }
+            lines = edited
+        }
+        guard live != encounter else { return }
+        encounter = live
+        syncStatsFromEncounter(live)
+    }
+
+    /// Whether two URLs name one file, however each was spelled — a Workspace path and a
+    /// Map's path can reach the same folder through `/private` and without it.
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        a.resolvingSymlinksInPath().standardizedFileURL == b.resolvingSymlinksInPath().standardizedFileURL
+    }
+
     // MARK: Writing
 
     private func openLog(forMapAt url: URL) {

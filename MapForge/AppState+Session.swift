@@ -178,8 +178,12 @@ extension AppState {
         case let .sessionLine(index):
             guard let sessionWriter else { return }
             try? sessionWriter.rewrite { try SessionLogEditing.apply(edit, toLineAt: index, in: &$0) }
-            noteSessionLineWritten()
+        case let .combatChange(logFile, line, change):
+            editCombatLog(at: logFile, line: line, change: change, edit)
         }
+        // An open Log View re-reads on this. A stopped fight's file changes nothing else
+        // the view watches, so this is what shows the edit.
+        noteSessionLineWritten()
     }
 
     // MARK: Writing

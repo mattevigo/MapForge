@@ -243,4 +243,155 @@ final class LogEditingTests: XCTestCase {
         XCTAssertFalse(LogRow.pawnMoved(label: "G", distanceSquares: 1, at: Date()).canBeEdited)
         XCTAssertFalse(LogRow.longRest(characters: [], at: Date()).canBeEdited)
     }
+
+    // MARK: A Change in a fight (ticket 04)
+
+    private let goblin = Pawn(at: MapPoint(x: 300, y: 100), label: "Goblin",
+                              colorHex: "#1E8C1E", brightSquares: 0, kind: .creature)
+
+    /// A running fight on a Map that exists, so the Log View can find its Combat Log, with
+    /// the goblin at 20 hit points.
+    private func fightWithTheGoblin() throws -> AppState {
+        let state = makeAppState()
+        try Data().write(to: XCTUnwrap(state.mapURL))
+        state.fog.pawns = [goblin]
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 20; $0.maxHP = 20 }
+        state.startSession()
+        state.startEncounter()
+        return state
+    }
+
+    private func entries(_ state: AppState) throws -> [LogEntry] {
+        LogViewModel().entries(sessionLogAt: try XCTUnwrap(state.sessionLogURL),
+                               workspace: workspace,
+                               liveEncounterLines: state.encounter?.lines ?? [],
+                               livePendingChanges: state.encounter?.pendingChanges ?? [])
+    }
+
+    /// Where the Log View puts the row drawing `change`, if it draws one.
+    private func address(of change: Change, in state: AppState,
+                         name: String = "Goblin") throws -> LogEditTarget? {
+        try entries(state).first {
+            $0.row == .change(change, combatantName: name)
+                || $0.row == .correctionChange(change, combatantName: name)
+        }?.target
+    }
+
+    private func target(of change: Change, in state: AppState,
+                        name: String = "Goblin") throws -> LogEditTarget {
+        try XCTUnwrap(address(of: change, in: state, name: name),
+                      "the row drawing \(change) is addressed")
+    }
+
+    private func goblinHP(_ state: AppState) -> Int? {
+        state.encounter?.blocks[goblin.id]?.currentHP
+    }
+
+    /// Two ended Turns: 20 → 12, then 12 → 5.
+    private func twoHits(_ state: AppState) -> (Change, Change) {
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 12 }
+        state.endTurn()
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 5 }
+        state.endTurn()
+        return (.hpChanged(combatantID: goblin.id, from: 20, to: 12),
+                .hpChanged(combatantID: goblin.id, from: 12, to: 5))
+    }
+
+    /// ADR-0038's example: nothing is added up, so a later Change still sets what it set.
+    func testRemovingAnEarlierHitLeavesTheGoblinWhereTheLaterOneSetHim() throws {
+        let state = try fightWithTheGoblin()
+        let (first, _) = twoHits(state)
+
+        state.editLog(try target(of: first, in: state), .remove)
+
+        XCTAssertEqual(goblinHP(state), 5)
+        XCTAssertNil(try address(of: first, in: state), "the Change is gone from the Log")
+    }
+
+    func testRemovingTheLatestHitReturnsTheGoblinToTheOneBefore() throws {
+        let state = try fightWithTheGoblin()
+        let (_, second) = twoHits(state)
+
+        state.editLog(try target(of: second, in: state), .remove)
+
+        XCTAssertEqual(goblinHP(state), 12)
+    }
+
+    private func combatLogURL(_ state: AppState) throws -> URL {
+        try XCTUnwrap(state.logWriter?.url)
+    }
+
+    private func combatLines(_ state: AppState) throws -> [LogLine] {
+        try CombatLogReader().read(at: combatLogURL(state))
+    }
+
+    /// An edit touches only the Line the DM edited: no *before* is re-chained.
+    func testChangingAHitRewritesItsAfterAndLeavesEveryBeforeAsWritten() throws {
+        let state = try fightWithTheGoblin()
+        let (first, second) = twoHits(state)
+
+        state.editLog(try target(of: first, in: state), .number(15))
+
+        let changes = try combatLines(state).flatMap { line -> [Change] in
+            if case let .turn(_, _, changes, _) = line { changes } else { [] }
+        }
+        XCTAssertEqual(changes, [.hpChanged(combatantID: goblin.id, from: 20, to: 15), second])
+        XCTAssertEqual(goblinHP(state), 5, "Round 2 still sets 5")
+    }
+
+    func testATurnLeftWithNoChangesStaysAndACorrectionLeftWithNoneGoes() throws {
+        let state = try fightWithTheGoblin()
+        let (first, _) = twoHits(state)
+        state.stepBackForCorrection()                     // correcting Round 2
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 4 }
+        state.endTurn()                                   // walks back to live
+        let corrected = Change.hpChanged(combatantID: goblin.id, from: 5, to: 4)
+        let linesBefore = try combatLines(state).count
+
+        state.editLog(try target(of: first, in: state), .remove)
+        state.editLog(try target(of: corrected, in: state), .remove)
+
+        let lines = try combatLines(state)
+        XCTAssertEqual(lines.count, linesBefore - 1, "the Correction's line is gone")
+        XCTAssertFalse(lines.contains { if case .correction = $0 { true } else { false } })
+        guard case let .turn(1, _, changes, _) = lines[1] else {
+            return XCTFail("Round 1's Turn is still there")
+        }
+        XCTAssertEqual(changes, [])
+        XCTAssertEqual(goblinHP(state), 5)
+    }
+
+    /// The writer appends to the file that replaced the old one, and the file still says
+    /// what the fight in memory says.
+    func testAfterAnEditTheNextTurnAppendsToTheRewrittenLogAndTheTwoAgree() throws {
+        let state = try fightWithTheGoblin()
+        let (first, _) = twoHits(state)
+
+        state.editLog(try target(of: first, in: state), .number(18))
+        state.editStatBlock(for: goblin.id) { $0.currentHP = 1 }
+        state.endTurn()
+
+        let lines = try combatLines(state)
+        XCTAssertEqual(lines.count, 4, "the opening line and three Turns")
+        XCTAssertEqual(CombatLogFold.fold(lines).blocks, state.encounter?.blocks)
+        XCTAssertEqual(goblinHP(state), 1)
+    }
+
+    /// A line no reader can decode sits between two Turns; the edit after it must land on
+    /// the Turn the DM pointed at, and the line itself must survive byte for byte.
+    func testAnUnreadableLineInTheCombatLogSurvivesAnEditAfterIt() throws {
+        let state = try fightWithTheGoblin()
+        let (_, second) = twoHits(state)
+        let url = try combatLogURL(state)
+        try JSONLines.rewrite(url) { $0.insert(Data(self.garbage.utf8), at: 2) }
+        let before = try rawLines(url)
+
+        state.editLog(try target(of: second, in: state), .number(9))
+
+        let after = try rawLines(url)
+        XCTAssertEqual(after.count, before.count)
+        XCTAssertEqual(after[2], garbage)
+        XCTAssertEqual(Array(after[..<3]), Array(before[..<3]))
+        XCTAssertEqual(goblinHP(state), 9)
+    }
 }

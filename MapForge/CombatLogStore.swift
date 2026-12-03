@@ -35,6 +35,21 @@ enum CombatLogFile {
     }
 }
 
+extension LogLine {
+    /// Whether two lines would be written as the same bytes.
+    ///
+    /// Not `==`: the file keeps time to the second, and a line still in memory keeps the
+    /// fraction it was made with, so a line read back is never equal to the one written. The
+    /// bytes are the line's identity on disk, and on disk is where the DM's edit is made.
+    func isSameOnDisk(as other: LogLine) -> Bool {
+        let encoder = CombatLogFile.encoder()
+        guard let mine = try? encoder.encode(self), let theirs = try? encoder.encode(other) else {
+            return false
+        }
+        return mine == theirs
+    }
+}
+
 /// Appends lines to one Encounter's Combat Log.
 ///
 /// Append-only, one line per call, flushed on every call. A Turn ending is the durability
@@ -45,7 +60,7 @@ final class CombatLogWriter {
     /// The file this writer appends to. One per Encounter, named for when it started.
     let url: URL
 
-    private let handle: FileHandle
+    private var handle: FileHandle
 
     init(forMapAt mapURL: URL, startedAt: Date = Date(),
          fileManager: FileManager = .default) throws {
@@ -79,6 +94,23 @@ final class CombatLogWriter {
         try handle.synchronize()
     }
 
+    /// Rewrites the Log as `edit` leaves its lines (`JSONLines.rewrite`) — the DM's edit
+    /// from the Log View, the one rewrite there is (ADR-0038).
+    ///
+    /// The file is replaced, not written into, so the open handle would go on appending the
+    /// fight's next Turns to the old one. It is closed first and reopened on whatever is
+    /// there afterwards, the edit refused or not.
+    func rewrite(_ edit: (inout [Data]) throws -> Void) throws {
+        try handle.close()
+        defer {
+            if let reopened = try? FileHandle(forWritingTo: url) {
+                _ = try? reopened.seekToEnd()
+                handle = reopened
+            }
+        }
+        try JSONLines.rewrite(url, edit)
+    }
+
     func close() throws {
         try handle.close()
     }
@@ -99,12 +131,18 @@ struct CombatLogReader {
     /// save the last Turn of it. An absent file reads as no lines — a Map nobody has
     /// fought on.
     func read(at url: URL) throws -> [LogLine] {
-        guard fileManager.fileExists(atPath: url.path) else { return [] }
-        let text = try String(contentsOf: url, encoding: .utf8)
+        try readAddressed(at: url).map(\.line)
+    }
+
+    /// Every line this version can decode, with its place among the file's lines
+    /// (`JSONLines`) — the address the DM's edits are made at (ADR-0038).
+    func readAddressed(at url: URL) throws -> [(index: Int, line: LogLine)] {
         let decoder = CombatLogFile.decoder()
-        return text
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .compactMap { try? decoder.decode(LogLine.self, from: Data($0.utf8)) }
+        return try JSONLines.lines(at: url, fileManager: fileManager)
+            .enumerated()
+            .compactMap { index, data in
+                (try? decoder.decode(LogLine.self, from: data)).map { (index, $0) }
+            }
     }
 
     /// Every Encounter fought on a Map, oldest first. The filenames sort as text because
