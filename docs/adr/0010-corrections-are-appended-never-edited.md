@@ -67,6 +67,9 @@ lines. This is not a problem worth engineering against.
 - **A true pointer rewind** — rejected above: it makes the Log ambiguous about what happened.
 - **Rewriting the target Turn's line in place** — rejected: it forfeits append-only, it
   requires rewriting the file, and it destroys the distinction the feature exists to keep.
+  *Revisited in ADR-0038: the Logs are the DM's own record, not an audit, so from the Log
+  View the DM may change or remove a Line and the file is rewritten without a trace. The
+  cursor described here is unchanged and still appends Corrections.*
 - **Previous limited to the immediately preceding Turn** — rejected as too weak. It handles
   "I forgot the goblin's damage" and not "I have been forgetting it since Round 1", and the
   cursor costs nothing extra once the correction mechanism exists.

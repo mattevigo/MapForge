@@ -63,6 +63,10 @@ on read — two Combatants on 14 would sort arbitrarily — so the Order is itse
 in the line that opens the Encounter and in an `orderChanged` Change whenever the DM
 rearranges it. See ADR-0010.
 
+*Revisited in ADR-0038: the Log is still appended to as the fight runs and is still the
+state, but the DM may change or remove its Lines from the Log View, which rewrites the file
+and re-folds the fight.*
+
 Replay has no user interface in the first version. The format is the irreversible part and
 the timeline UI is not; building the format so replay is possible and shipping no replay is
 the trade that gets combat to the table soonest without foreclosing anything.

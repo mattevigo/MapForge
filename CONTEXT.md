@@ -237,7 +237,7 @@ One pass through the whole Order. Advancing past the last Combatant wraps to the
 _Avoid_: cycle, pass, sequence
 
 **Combat Log**:
-The append-only record of an Encounter, one line per Turn. Never rewritten and never deleted from: a mistake is amended by a Correction appended after it, so what happened at the table stays readable next to what the DM later wished had happened. Written at the end of each Turn, which is the most that can be lost to a crash.
+The record of an Encounter, one line per Turn, appended as the fight runs and written at the end of each Turn, which is the most that can be lost to a crash. It is also the fight's state, so when the DM changes or removes one of its Lines while the fight is still going, the fight follows: it is replayed from what the Log now says, with nothing added up, and a Player's numbers reach their Character as they would from any Change. Once the fight is stopped, an edit changes only the record, because the evening has moved on since. A mistake can be put right either way — by a Correction during the fight, or by changing or removing the Line itself from the Log View — and neither leaves a mark. The Lines that give the fight its shape (who joined, who was Benched, the Order, Initiative) are not changed or removed.
 _Avoid_: history, journal, transcript, audit, replay
 
 **Change**:
@@ -247,7 +247,7 @@ Where a Change *mutates* a value it carries that value both **before and after**
 _Avoid_: event, mutation, delta, edit, update
 
 **Correction**:
-A Change appended against a Turn that has already ended. The amended Turn's own line is untouched; the Correction is a new line naming the Turn it targets. Reading the Log folds Corrections onto their Turns. Hit points, Conditions and notes can be corrected; a movement cannot, because where a Pawn stands is the Map's truth and cannot be retroactively somewhere else.
+A Change appended against a Turn that has already ended. The amended Turn's own line is untouched; the Correction is a new line naming the Turn it targets. Reading the Log folds Corrections onto their Turns. Hit points, Conditions and notes can be corrected; a movement cannot, because where a Pawn stands is the Map's truth and cannot be retroactively somewhere else. Once written, a Correction is a Line like any other, which the DM can change or remove from the Log View.
 _Avoid_: undo, fix, amend, retcon, revision
 
 **Condition**:
@@ -259,7 +259,7 @@ One evening at the table, from the moment the DM starts it to the moment they st
 _Avoid_: game night, play session, meeting, run, sitting
 
 **Session Log**:
-The append-only record of a Session, held at the Workspace level rather than beside any Map. It records Pawn movements, Rolls, the DM's Comments, every Long Rest, and every change to a Character's hit points or exhaustion made outside a fight, before and after, because a Character's wounds now outlive the Map they were taken on and the evening's story includes the cleric healing her in the street. A Creature's numbers changed outside a fight are not recorded. Each Line naming the Map it happened on — by a path relative to the Workspace root, so that two Maps of the same name in different folders are told apart and the name survives the Workspace being moved to another Mac — so a Line can be read without replaying the file above it. It records *only* what happens outside a fight: when an Encounter starts, the Session Log writes one line naming that Encounter's Combat Log and then falls silent, so exactly one recorder is live at any instant and no event is written twice.
+The record of a Session, appended to as the evening goes and held at the Workspace level rather than beside any Map. It records Pawn movements, Rolls, the DM's Comments, every Long Rest, and every change to a Character's hit points or exhaustion made outside a fight, before and after, because a Character's wounds now outlive the Map they were taken on and the evening's story includes the cleric healing her in the street. A Creature's numbers changed outside a fight are not recorded. Each Line naming the Map it happened on — by a path relative to the Workspace root, so that two Maps of the same name in different folders are told apart and the name survives the Workspace being moved to another Mac — so a Line can be read without replaying the file above it. It records *only* what happens outside a fight: when an Encounter starts, the Session Log writes one line naming that Encounter's Combat Log and then falls silent, so exactly one recorder is live at any instant and no event is written twice. The DM can change or remove its Lines from the Log View, a fight running or not, since that records nothing new. It changes the record and nothing else: a Long Rest removed from the Log has still been taken, and a Character's numbers are set in the roster, never by editing the Line that once reported them.
 _Avoid_: session file, journal, diary, history, timeline
 
 **Line**:
@@ -267,7 +267,7 @@ One thing that happened, as recorded: a single entry in a Session Log or a Comba
 _Avoid_: entry, record, event, item, row
 
 **Log View**:
-What the Control Window shows in the Map's place when the DM asks to read the evening: the current Session's Lines, oldest at the top, with each Encounter's Turns spliced into the silence its pointer marks. It takes the Live View's place and the Live Toolbar's with it, so nothing on screen is about the Player Display while it is open — the Live Panel and the Comment Bar stay, because a DM reading back over the night is the DM about to write the next Line of it. It shows the Session running *now* and no other: older evenings are a campaign's history, which is a different thing to want and asks different questions. Never a way to change what happened — a mistake in a Log is answered by a Correction, never by an edit here.
+What the Control Window shows in the Map's place when the DM asks to read the evening: the current Session's Lines, oldest at the top, with each Encounter's Turns spliced into the silence its pointer marks. It takes the Live View's place and the Live Toolbar's with it, so nothing on screen is about the Player Display while it is open — the Live Panel and the Comment Bar stay, because a DM reading back over the night is the DM about to write the next Line of it. It shows the Session running *now* and no other: older evenings are a campaign's history, which is a different thing to want and asks different questions. It is also where the DM changes or removes a Line, during a fight as outside one: a Log is the DM's own record of their evening, kept the way they want to read it back, not an audit of it.
 _Avoid_: log, timeline, history view, journal, replay, scrollback
 
 **Comment**:
