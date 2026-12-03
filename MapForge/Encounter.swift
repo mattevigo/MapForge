@@ -77,6 +77,12 @@ struct Encounter: Equatable {
     }
 
     fileprivate mutating func append(_ line: LogLine) { lines.append(line) }
+    fileprivate mutating func replacePending(at index: Int, with change: Change?) {
+        if let change { pendingChanges[index] = change } else { pendingChanges.remove(at: index) }
+    }
+    fileprivate mutating func replaceLine(at index: Int, with line: LogLine?) {
+        if let line { lines[index] = line } else { lines.remove(at: index) }
+    }
     fileprivate mutating func buffer(_ change: Change) { pendingChanges.append(change) }
     fileprivate mutating func clearBuffer() { pendingChanges = [] }
     fileprivate mutating func setCorrectionTarget(_ target: TurnRef?) {
@@ -143,6 +149,38 @@ enum EncounterControl {
         }
         guard let active = encounter.activeCombatantID else { return [] }
         return [endTurn(of: active, in: &encounter, at: date)]
+    }
+
+    /// Puts the DM's edit of a written line into the fight (ADR-0038): `line` replaces the
+    /// one at `index`, or nil removes it. The fight is re-folded from what the Log now says —
+    /// nothing is added up. Refused, changing nothing, when `original` is not the line there:
+    /// the file and the fight in memory no longer agree about what is being edited.
+    @discardableResult
+    static func replaceLine(at index: Int, original: LogLine, with line: LogLine?,
+                            in encounter: inout Encounter) -> Bool {
+        guard encounter.lines.indices.contains(index),
+              encounter.lines[index].isSameOnDisk(as: original) else { return false }
+        encounter.replaceLine(at: index, with: line)
+        return true
+    }
+
+    /// Puts the DM's edit of a Change still in the open Turn into the buffer (ADR-0038):
+    /// changed in place, or taken out. Nothing is written — the buffer is on no disk until
+    /// the Turn ends, and then it is written as edited. Refused, changing nothing, when the
+    /// buffer no longer holds `expected` at `index`.
+    @discardableResult
+    static func editPending(at index: Int, expected: Change, _ edit: LineEdit,
+                            in encounter: inout Encounter) -> Bool {
+        guard encounter.pendingChanges.indices.contains(index),
+              encounter.pendingChanges[index] == expected else { return false }
+        if edit == .remove {
+            guard expected.canBeRemoved else { return false }
+            encounter.replacePending(at: index, with: nil)
+        } else {
+            guard expected.canBeEdited, let edited = expected.applying(edit) else { return false }
+            encounter.replacePending(at: index, with: edited)
+        }
+        return true
     }
 
     /// Walks the correction cursor back one ended Turn.

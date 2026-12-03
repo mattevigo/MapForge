@@ -404,4 +404,104 @@ final class CharacterFollowsTheFightTests: XCTestCase {
         XCTAssertNil(character.sharedNumbers.currentHP)
         XCTAssertEqual(character.sharedNumbers.exhaustion, 0)
     }
+
+    // MARK: The DM's edit from the Log View (ADR-0038)
+
+    /// Where the Log View puts the row drawing `change`.
+    private func logTarget(of change: Change, in app: AppState) throws -> LogEditTarget {
+        let rows = LogViewModel().addressedRows(
+            sessionLogAt: try XCTUnwrap(app.sessionLogURL),
+            workspace: Workspace(url: directory),
+            liveEncounterLines: app.encounter?.lines ?? [],
+            livePendingChanges: app.encounter?.pendingChanges ?? [])
+        return try XCTUnwrap(rows.first {
+            if case let .change(drawn, _) = $0.row { drawn == change } else { false }
+        }?.target, "the row drawing \(change) is addressed")
+    }
+
+    /// In a fight still going, the edit re-folds it and the Character follows (ADR-0037).
+    func testChangingAHitInARunningFightFromTheLogMovesTheCharacter() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("cellar", in: app)
+        let pawn = try stamp(durga, in: app)
+        app.startEncounter()
+        app.editStatBlock(for: pawn.id) { $0.currentHP = 20 }
+        app.endTurn()
+
+        app.editLog(try logTarget(of: .hpChanged(combatantID: pawn.id, from: 48, to: 20), in: app),
+                    .number(30))
+
+        XCTAssertEqual(app.encounter?.blocks[pawn.id]?.currentHP, 30)
+        XCTAssertEqual(currentHP(of: durga, in: app), 30)
+    }
+
+    /// A stopped fight is history; what came after it is the truth now.
+    func testChangingAHitInAStoppedFightChangesTheRecordOnly() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("cellar", in: app)
+        let pawn = try stamp(durga, in: app)
+        app.startEncounter()
+        app.editStatBlock(for: pawn.id) { $0.currentHP = 20 }
+        app.endTurn()
+        let logURL = try XCTUnwrap(app.logWriter?.url)
+        app.stopEncounter()
+
+        app.editLog(try logTarget(of: .hpChanged(combatantID: pawn.id, from: 48, to: 20), in: app),
+                    .number(30))
+
+        XCTAssertEqual(currentHP(of: durga, in: app), 20)
+        XCTAssertEqual(app.statsDocument.blocks[pawn.id]?.currentHP, 20)
+        let changes = try CombatLogReader().read(at: logURL).flatMap { line -> [Change] in
+            if case let .turn(_, _, changes, _) = line { changes } else { [] }
+        }
+        XCTAssertEqual(changes, [.hpChanged(combatantID: pawn.id, from: 48, to: 30)])
+    }
+
+    /// A paused fight takes the edit when it resumes: its Creature from the Log, its Player
+    /// from her Character, who wins on resume (ADR-0037).
+    func testAPausedFightTakesTheEditOnResumeForItsCreatureAndNotForItsPlayer() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("cellar", in: app)
+        let inTheCellar = try stamp(durga, in: app)
+        let goblin = Pawn(at: MapPoint(x: 20, y: 20), label: "Goblin", colorHex: "#1E8C1E",
+                          brightSquares: 0, kind: .creature)
+        app.fog.pawns.append(goblin)
+        app.editStatBlock(for: goblin.id) { $0.currentHP = 7; $0.maxHP = 7 }
+        app.startEncounter()
+        app.editStatBlock(for: inTheCellar.id) { $0.currentHP = 20 }
+        app.editStatBlock(for: goblin.id) { $0.currentHP = 2 }
+        app.endTurn()
+        try openMap("street", in: app)
+        XCTAssertNil(app.encounter, "precondition: the fight is paused")
+
+        app.editLog(try logTarget(of: .hpChanged(combatantID: goblin.id, from: 7, to: 2), in: app),
+                    .number(5))
+        app.editLog(try logTarget(of: .hpChanged(combatantID: inTheCellar.id, from: 48, to: 20),
+                                  in: app),
+                    .number(30))
+        XCTAssertEqual(currentHP(of: durga, in: app), 20, "a paused fight moves nobody")
+
+        try openMap("cellar", in: app)
+
+        let encounter = try XCTUnwrap(app.encounter, "the fight did not resume")
+        XCTAssertEqual(encounter.blocks[goblin.id]?.currentHP, 5)
+        XCTAssertEqual(encounter.blocks[inTheCellar.id]?.currentHP, 20)
+        XCTAssertEqual(currentHP(of: durga, in: app), 20)
+    }
+
+    /// The open Turn is no different: its buffer re-folds and the Character follows.
+    func testChangingABufferedHitFromTheLogMovesTheCharacter() throws {
+        let (app, durga) = makeAppStateWithDurga()
+        try openMap("cellar", in: app)
+        let pawn = try stamp(durga, in: app)
+        app.startEncounter()
+        app.editStatBlock(for: pawn.id) { $0.currentHP = 20 }
+
+        app.editLog(try logTarget(of: .hpChanged(combatantID: pawn.id, from: 48, to: 20), in: app),
+                    .number(41))
+
+        XCTAssertEqual(app.encounter?.pendingChanges,
+                       [.hpChanged(combatantID: pawn.id, from: 48, to: 41)])
+        XCTAssertEqual(currentHP(of: durga, in: app), 41)
+    }
 }

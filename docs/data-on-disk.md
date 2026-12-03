@@ -171,9 +171,12 @@ copied back the value already here is kept over the fold's.
 
 ### `<map>.combat/<timestamp>.jsonl` — one Combat Log per Encounter
 
-Append-only JSON Lines, written by `CombatLogWriter`: one object per line, **appended and
-fsynced on every call, never rewritten** (ADR-0008, ADR-0010). Named for the UTC second the
-Encounter started — `2026-09-16T201500Z.jsonl` — so files sort as text.
+JSON Lines, written by `CombatLogWriter`: one object per line, **appended and fsynced on
+every call** (ADR-0008, ADR-0010). The one rewrite is the DM's own edit from the Log View
+(ADR-0038): the file is replaced atomically, every line the edit does not touch — the
+unreadable ones included — is written back byte for byte, and the writer reopens on the new
+file. Named for the UTC second the Encounter started — `2026-09-16T201500Z.jsonl` — so files
+sort as text.
 
 Four kinds of line, tagged by `line`:
 
@@ -400,9 +403,9 @@ stamps onto a Pawn is its label's initials and its picture's cut as the Pawn's F
 
 ### `sessions/<timestamp>.jsonl` — one Session Log per evening
 
-Append-only JSON Lines, written by `SessionLogWriter` with exactly the Combat Log's
-discipline — one object per line, appended and fsynced, never rewritten — and deliberately
-its own vocabulary (ADR-0014, ADR-0015). Named for the UTC second the Session started.
+JSON Lines, written by `SessionLogWriter` with exactly the Combat Log's discipline — one
+object per line, appended and fsynced, rewritten only by the DM's edit from the Log View
+(ADR-0038) — and deliberately its own vocabulary (ADR-0014, ADR-0015). Named for the UTC second the Session started.
 Held at the Workspace level because an evening outlives the Map it begins on.
 
 ```jsonl
@@ -516,9 +519,12 @@ What follows from the shape:
 - **Switching or closing the Workspace** stops the Session on the record first, so its file
   never receives another Workspace's lines.
 - **The Log View** reads the current Session file in order and splices each Combat Log in at
-  its pointer; it never compares timestamps and never edits (ADR-0016). A pointer whose file
-  cannot be found is drawn as unreadable rather than skipped. The running fight is read from
-  memory, so a Turn appears the moment it ends.
+  its pointer; it never compares timestamps (ADR-0016). A pointer whose file cannot be found
+  is drawn as unreadable rather than skipped. The running fight is read from memory, so a
+  Turn appears the moment it ends, and the open Turn's Changes are drawn beneath whose Turn
+  it is. It is also where the DM changes or removes a Line (ADR-0038): an edit is addressed
+  by the line's place in the file, counting lines no reader can decode, and rewrites the
+  file; in a fight still running the Encounter is edited too and re-folds.
 
 ## Durability, in one table
 
@@ -526,8 +532,8 @@ What follows from the shape:
 |---|---|---|---|
 | `.fog.json` | every fog edit, 0.5 s debounce, last wins; flushed on Map switch, quit, Pawn add/remove | atomic replace, pretty | warned in UI; the next edit **replaces** it |
 | `stats.json` | prep edits (debounced); every fold during a fight; a sharing Pawn's copy whenever its Character's numbers move; flushed on fight stop, Map switch, Monster stamp, Edit Pawn OK that changes the Health Bar setting | atomic replace, pretty | reported, **writes refused** |
-| `<map>.combat/*.jsonl` | every Turn end, Correction, join/bench/reorder/re-roll, fight start/stop | append + fsync, one line | truncated tail dropped |
-| `sessions/*.jsonl` | every Comment, move, Roll, change to a Character's hit points or exhaustion outside a fight, Long Rest, pointer, start/stop | append + fsync, one line | truncated tail dropped |
+| `<map>.combat/*.jsonl` | every Turn end, Correction, join/bench/reorder/re-roll, fight start/stop; the DM's edit from the Log View | append + fsync, one line; an edit is an atomic replace keeping every other line's bytes | truncated tail dropped |
+| `sessions/*.jsonl` | every Comment, move, Roll, change to a Character's hit points or exhaustion outside a fight, Long Rest, pointer, start/stop; the DM's edit from the Log View | append + fsync, one line; an edit is an atomic replace keeping every other line's bytes | truncated tail dropped |
 | `parties.json` | every roster edit; every move of a Character's shared numbers — an edit to one of its Pawns, every Change to one mid-fight, a Long Rest | atomic replace, pretty | reported, writes refused |
 | `preferences.json` | Party or display chosen | atomic replace, pretty | replaced by defaults |
 | `faces/*.png` | OK on a cut in the Edit Pawn sheet, Save on one in a Character's editor, a Monster's, an Item's or a Character's note picture first cut | atomic, once per cut, never rewritten; a failed write leaves the Pawn or Character the Face it had | the Pawn, or the Character in the roster, draws its colour |

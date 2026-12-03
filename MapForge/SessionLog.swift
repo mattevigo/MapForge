@@ -365,16 +365,16 @@ enum SessionLogFile {
     }
 }
 
-/// Appends lines to one Session's Log.
+/// Appends lines to one Session's Log, and rewrites it when the DM edits a Line.
 ///
-/// Append-only, one line per call, flushed on every call — the Combat Log's durability
-/// boundary applied to an evening. Nothing here is debounced and nothing is ever read back
-/// and rewritten.
+/// One line per call, flushed on every call — the Combat Log's durability boundary applied to
+/// an evening. Nothing here is debounced. The one rewrite is the DM's own edit (ADR-0038),
+/// and it goes through here so the handle appends to the file that replaced the old one.
 final class SessionLogWriter {
     /// The file this writer appends to. One per Session, named for when it started.
     let url: URL
 
-    private let handle: FileHandle
+    private var handle: FileHandle
 
     init(in workspace: Workspace, startedAt: Date = Date(),
          fileManager: FileManager = .default) throws {
@@ -405,6 +405,11 @@ final class SessionLogWriter {
         try handle.synchronize()
     }
 
+    /// Rewrites the Log as `edit` leaves its lines (`JSONLines.rewrite`).
+    func rewrite(_ edit: (inout [Data]) throws -> Void) throws {
+        try JSONLines.rewrite(url, reopening: &handle, edit)
+    }
+
     func close() throws {
         try handle.close()
     }
@@ -424,12 +429,14 @@ struct SessionLogReader {
     /// file would lose a whole evening to save the last line of it. An absent file reads as
     /// no lines.
     func read(at url: URL) throws -> [SessionLine] {
-        guard fileManager.fileExists(atPath: url.path) else { return [] }
-        let text = try String(contentsOf: url, encoding: .utf8)
-        let decoder = SessionLogFile.decoder()
-        return text
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .compactMap { try? decoder.decode(SessionLine.self, from: Data($0.utf8)) }
+        try readAddressed(at: url).map(\.line)
+    }
+
+    /// Every line this version can decode, with its place among the file's lines
+    /// (`JSONLines.decoded`) — the address the DM's edits are made at (ADR-0038).
+    func readAddressed(at url: URL) throws -> [(index: Int, line: SessionLine)] {
+        try JSONLines.decoded(SessionLine.self, at: url, decoder: SessionLogFile.decoder(),
+                              fileManager: fileManager)
     }
 
     /// Every Session run out of a Workspace, oldest first. The filenames sort as text

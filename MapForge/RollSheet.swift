@@ -129,22 +129,7 @@ struct RollSheet: View {
                 .padding(.top, 6)
             // Twenty faces, not a stepper: the DM clicks the number the die showed, which is
             // one gesture and is itself the record. The app never generates it.
-            VStack(spacing: 4) {
-                face(1...10)
-                face(11...20)
-            }
-        }
-    }
-
-    private func face(_ range: ClosedRange<Int>) -> some View {
-        HStack(spacing: 4) {
-            ForEach(Array(range), id: \.self) { value in
-                Button("\(value)") { draft.d20 = value }
-                    .buttonStyle(.bordered)
-                    .tint(draft.d20 == value ? .accentColor : .secondary)
-                    .frame(maxWidth: .infinity)
-                    .monospacedDigit()
-            }
+            D20Faces(face: $draft.d20)
         }
     }
 
@@ -228,6 +213,33 @@ struct RollSheet: View {
             Button("Record roll") { onCommit(draft) }
                 .keyboardShortcut(.defaultAction)
                 .disabled(draft.roll == nil)
+        }
+    }
+}
+
+/// The twenty faces of a d20, two rows of ten, the one the die showed lit.
+///
+/// Shared by the Roll sheet and the Log View's editor, so a Roll is recorded and changed
+/// with the same gesture.
+struct D20Faces: View {
+    @Binding var face: Int?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            row(1...10)
+            row(11...20)
+        }
+    }
+
+    private func row(_ range: ClosedRange<Int>) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(range), id: \.self) { value in
+                Button("\(value)") { face = value }
+                    .buttonStyle(.bordered)
+                    .tint(face == value ? .accentColor : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .monospacedDigit()
+            }
         }
     }
 }
