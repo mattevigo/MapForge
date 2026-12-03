@@ -103,10 +103,13 @@ struct LogViewModel {
     ///
     /// `liveEncounterLines` is the running fight's lines, which the Encounter holds in memory
     /// and has not necessarily flushed. Passing them is what lets a Turn appear the moment it
-    /// ends rather than at the next read of the file.
+    /// ends rather than at the next read of the file. `livePendingChanges` is the Turn still
+    /// running — ADR-0008's write-behind buffer, on no disk yet — drawn beneath whose Turn it
+    /// is, so the hit typed a moment ago is not the one thing the log leaves out.
     func rows(sessionLogAt url: URL,
               workspace: Workspace,
-              liveEncounterLines: [LogLine] = []) -> [LogRow] {
+              liveEncounterLines: [LogLine] = [],
+              livePendingChanges: [Change] = []) -> [LogRow] {
         let lines = (try? sessionReader.read(at: url)) ?? []
         let liveIndex = Self.unclosedEncounterIndex(in: lines)
         var rows: [LogRow] = []
@@ -143,7 +146,8 @@ struct LogViewModel {
                 let isLive = !liveEncounterLines.isEmpty && index == liveIndex
                 rows.append(contentsOf: encounterRows(map: map, logFile: logFile,
                                                       workspace: workspace,
-                                                      liveLines: isLive ? liveEncounterLines : []))
+                                                      liveLines: isLive ? liveEncounterLines : [],
+                                                      pending: isLive ? livePendingChanges : []))
             case .encounterEnded:
                 rows.append(.encounterEnded)
             case let .characterChanged(numbers, _, _, _, at):
@@ -177,13 +181,13 @@ struct LogViewModel {
 
     /// One fight: its pointer row, then its Turns, then whatever closes it.
     private func encounterRows(map: String?, logFile: String, workspace: Workspace,
-                               liveLines: [LogLine]) -> [LogRow] {
+                               liveLines: [LogLine], pending: [Change]) -> [LogRow] {
         // A live fight is read from memory: its last Turn may not be on disk yet, and the
         // Encounter is the authority on a fight still running.
         if !liveLines.isEmpty {
             return [.encounterStarted(map: map, isLive: true)]
                 + Self.combatRows(liveLines)
-                + Self.liveTurnRow(liveLines)
+                + Self.liveTurnRows(liveLines, pending: pending)
         }
         guard let mapURL = SessionMapPath.resolve(map, in: workspace) else {
             return [.encounterUnreadable(map: map, logFile: logFile)]
@@ -200,16 +204,19 @@ struct LogViewModel {
         return [.encounterStarted(map: map, isLive: false)] + Self.combatRows(lines)
     }
 
-    /// Whose Turn it is, for a fight still running.
+    /// Whose Turn it is, for a fight still running, and what has happened in it so far.
     ///
     /// Folded from the same lines the rows came from rather than read off the `Encounter`:
     /// the fold is what decides whose Turn it is everywhere else in this app, and a second
-    /// answer computed differently would be a second truth.
-    static func liveTurnRow(_ lines: [LogLine]) -> [LogRow] {
+    /// answer computed differently would be a second truth. The buffered Changes read exactly
+    /// as an ended Turn's do — the live Turn is a Turn whose line is not on disk yet.
+    static func liveTurnRows(_ lines: [LogLine], pending: [Change] = []) -> [LogRow] {
         let state = CombatLogFold.fold(lines)
         guard !state.hasEnded, let active = state.activeCombatantID else { return [] }
+        let names = CombatantNames(lines, pending: pending)
         return [.liveTurn(round: state.round,
                           combatantName: state.name(of: active) ?? String(localized: "Unknown Combatant"))]
+            + pending.map { .change($0, combatantName: names.name(of: $0.combatantID)) }
     }
 
     /// A Combat Log as rows: Rounds grouping Turns, Turns grouping Changes, Corrections drawn
@@ -282,27 +289,34 @@ struct LogViewModel {
 struct CombatantNames {
     private var names: [UUID: String] = [:]
 
-    init(_ lines: [LogLine]) {
+    /// `pending` is the open Turn's buffer, learnt from after every written line, as the
+    /// fold applies it.
+    init(_ lines: [LogLine], pending: [Change] = []) {
         for line in lines {
             switch line {
             case let .encounterStarted(_, _, combatants):
                 for combatant in combatants { names[combatant.id] = combatant.name }
             case let .turn(_, _, changes, _), let .correction(_, _, changes, _):
-                for change in changes {
-                    switch change {
-                    case let .combatantJoined(id, name, _, _, _):
-                        names[id] = name
-                    // A Roll can be the only line that names its Pawn: one kept off the
-                    // roster never joins and is in no snapshot, yet it rolls.
-                    case let .savingThrow(id, name, _, _), let .abilityCheck(id, name, _, _):
-                        // `updateValue` only if absent: a Combatant who joined under a name
-                        // keeps it, and a Pawn renamed mid-fight does not rewrite history.
-                        if names[id] == nil { names[id] = name }
-                    default:
-                        continue
-                    }
-                }
+                learn(from: changes)
             case .encounterEnded:
+                continue
+            }
+        }
+        learn(from: pending)
+    }
+
+    private mutating func learn(from changes: [Change]) {
+        for change in changes {
+            switch change {
+            case let .combatantJoined(id, name, _, _, _):
+                names[id] = name
+            // A Roll can be the only line that names its Pawn: one kept off the
+            // roster never joins and is in no snapshot, yet it rolls.
+            case let .savingThrow(id, name, _, _), let .abilityCheck(id, name, _, _):
+                // `updateValue` only if absent: a Combatant who joined under a name
+                // keeps it, and a Pawn renamed mid-fight does not rewrite history.
+                if names[id] == nil { names[id] = name }
+            default:
                 continue
             }
         }

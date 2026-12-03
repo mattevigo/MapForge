@@ -422,6 +422,96 @@ final class LogViewModelTests: XCTestCase {
                        "it sits at the foot of the fight")
     }
 
+    // MARK: The open Turn
+
+    /// A running fight started by `EncounterControl`, with the goblin (rolled 18) first and
+    /// the ogre (rolled 12) second, its pointer written to the Session Log.
+    private let goblin = UUID(), ogre = UUID()
+
+    private func runningFight() throws -> (encounter: Encounter, sessionLog: URL) {
+        var generator = ScriptedGenerator(d20Rolls: [18, 12])
+        let (encounter, _) = EncounterControl.start(
+            [.init(id: goblin, name: "Goblin", kind: .creature,
+                   block: StatBlock(currentHP: 7, maxHP: 7)),
+             .init(id: ogre, name: "Ogre", kind: .creature,
+                   block: StatBlock(currentHP: 59, maxHP: 59))],
+            using: &generator)
+        let url = try writeSessionLog([
+            .encounterStarted(map: "dungeon.png", logFile: "fight.jsonl", at: Date()),
+        ])
+        return (encounter, url)
+    }
+
+    private func rows(of encounter: Encounter, sessionLog url: URL) -> [LogRow] {
+        LogViewModel().rows(sessionLogAt: url, workspace: workspace,
+                            liveEncounterLines: encounter.lines,
+                            livePendingChanges: encounter.pendingChanges)
+    }
+
+    /// The hit the DM typed ten seconds ago is the one thing the log must not leave out.
+    func testTheOpenTurnsChangesAreDrawnBeneathTheLiveTurnInTheOrderTheyWereMade() throws {
+        var (encounter, url) = try runningFight()
+        EncounterControl.next(&encounter)                     // the goblin's Turn ends
+        EncounterControl.record(.hpChanged(combatantID: ogre, from: 59, to: 50), in: &encounter)
+        EncounterControl.record(.noteAdded(combatantID: ogre, text: "Roars"), in: &encounter)
+
+        let rows = rows(of: encounter, sessionLog: url)
+
+        XCTAssertEqual(Array(rows.suffix(3)), [
+            .liveTurn(round: 1, combatantName: "Ogre"),
+            .change(.hpChanged(combatantID: ogre, from: 59, to: 50), combatantName: "Ogre"),
+            .change(.noteAdded(combatantID: ogre, text: "Roars"), combatantName: "Ogre"),
+        ])
+    }
+
+    /// A Pawn kept off the roster is in no snapshot and no join, and still rolls (ADR-0017).
+    func testABufferedRollByAPawnOffTheRosterIsNamedByItsRoll() throws {
+        var (encounter, url) = try runningFight()
+        let villager = UUID()
+        let roll = Roll(d20: 9, modifier: 1, difficultyClass: 12)
+        EncounterControl.record(.savingThrow(combatantID: villager, name: "Villager",
+                                             ability: .dexterity, roll: roll), in: &encounter)
+
+        let rows = rows(of: encounter, sessionLog: url)
+
+        XCTAssertEqual(rows.last, .change(.savingThrow(combatantID: villager, name: "Villager",
+                                                       ability: .dexterity, roll: roll),
+                                          combatantName: "Villager"))
+    }
+
+    /// When the Turn ends its Changes move up into it, once, and the next Turn starts empty.
+    func testAnEndedTurnsChangesAreDrawnOnceAndTheNewLiveTurnIsEmpty() throws {
+        var (encounter, url) = try runningFight()
+        let hit = Change.hpChanged(combatantID: ogre, from: 59, to: 50)
+        EncounterControl.record(hit, in: &encounter)
+        EncounterControl.next(&encounter)                     // the goblin's Turn ends
+
+        let rows = rows(of: encounter, sessionLog: url)
+
+        XCTAssertEqual(rows.filter { $0 == .change(hit, combatantName: "Ogre") }.count, 1)
+        XCTAssertEqual(rows.last, .liveTurn(round: 1, combatantName: "Ogre"))
+    }
+
+    /// Correcting writes a Correction at once and buffers nothing — except a Change that
+    /// happens *now*, which `recordInTheLiveTurn` files in the live Turn wherever the cursor is.
+    func testWhileCorrectingAnEditIsACorrectionAndOnlyALiveTurnChangeIsBuffered() throws {
+        var (encounter, url) = try runningFight()
+        EncounterControl.next(&encounter)                     // the goblin's Turn ends
+        EncounterControl.previous(&encounter)                 // back to correct it
+        let correcting = Change.hpChanged(combatantID: goblin, from: 7, to: 3)
+        let now = Change.hpChanged(combatantID: ogre, from: 59, to: 40)
+        EncounterControl.record(correcting, in: &encounter)
+        EncounterControl.recordInTheLiveTurn(now, in: &encounter)
+
+        let rows = rows(of: encounter, sessionLog: url)
+
+        XCTAssertEqual(Array(rows.suffix(2)), [
+            .liveTurn(round: 1, combatantName: "Ogre"),
+            .change(now, combatantName: "Ogre"),
+        ])
+        XCTAssertTrue(rows.contains(.correctionChange(correcting, combatantName: "Goblin")))
+    }
+
     /// A fight the DM stopped before anyone acted wrote a real file with nothing in it.
     /// Reporting that as unreadable would be the silent drop this view exists to avoid.
     func testAnEmptyButValidCombatLogIsNotReportedAsUnreadable() throws {

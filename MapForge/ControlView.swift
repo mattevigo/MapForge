@@ -2036,7 +2036,8 @@ struct ControlView: View {
             return
         }
         logRows = logModel.rows(sessionLogAt: url, workspace: workspace,
-                                liveEncounterLines: appState.encounter?.lines ?? [])
+                                liveEncounterLines: appState.encounter?.lines ?? [],
+                                livePendingChanges: appState.encounter?.pendingChanges ?? [])
     }
 
     /// `hasEncounter` is read from the Session's own suspension rather than from
